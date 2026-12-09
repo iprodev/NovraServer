@@ -144,6 +144,19 @@ jobs:
           ./novra-server-linux-amd64 version
           ./novra-server-linux-amd64 version | grep -q "^novra-server $TAG (.*, core $core)$" || { echo "the program does not say it is $TAG on core $core" >&2; exit 1; }
           echo "CORE=$core" >> "$GITHUB_ENV"
+      - name: the installer goes with them
+        run: |
+          set -euo pipefail
+          # The files it asks a release for are files this release has.
+          grep -q 'file=novra-server-linux-\$arch' install.sh
+          grep -q '"\$from/sha256sums.txt"' install.sh
+          kinds=$(sed -n 's/.*) arch=\([a-z0-9]*\) ;;$/\1/p' install.sh)
+          echo "the installer asks for:" $kinds
+          [ -n "$kinds" ]
+          for arch in $kinds; do
+            [ -f "dist/novra-server-linux-$arch" ] || { echo "the installer may ask for novra-server-linux-$arch, which is not built" >&2; exit 1; }
+          done
+          cp install.sh dist/
       - name: checksums
         run: |
           set -euo pipefail
@@ -154,7 +167,14 @@ jobs:
         run: |
           set -euo pipefail
           {
-            echo "\`novra-server\` for each kind of machine; a 64-bit Linux server takes \`novra-server-linux-amd64\`. Built on [Novra Core](https://github.com/iprodev/NovraCore) $CORE: clients of that core are the ones it was tested with."
+            echo "\`novra-server\` for each kind of machine, and \`install.sh\`, which sets a Linux server up with it:"
+            echo
+            echo '```sh'
+            echo 'curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh |'
+            echo '  sudo sh -s -- -zone t.example.com'
+            echo '```'
+            echo
+            echo "Built on [Novra Core](https://github.com/iprodev/NovraCore) $CORE: clients of that core are the ones it was tested with."
           } > "$RUNNER_TEMP/notes.md"
           cat "$RUNNER_TEMP/notes.md"
       - name: publish

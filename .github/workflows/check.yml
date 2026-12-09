@@ -1,7 +1,8 @@
 name: check
 
-# The server program, checked and tested: its own command line, and the
-# real client of the core it is built on, run against it.
+# The server program, checked and tested: its own command line, the real
+# client of the core it is built on, run against it, and the installer, run
+# on a machine of its own.
 on:
   push:
     branches: [main]
@@ -22,9 +23,35 @@ jobs:
           go-version-file: go.mod
       - name: gofmt
         run: make fmt-check
+      - name: the shell scripts
+        run: make sh-check
       - name: licences (headers and dependencies)
         run: make license-check
       - name: vet
         run: make vet
       - name: test
         run: go test -race -v ./...
+
+  # The installer, run for real: the runner is the new machine it sets up,
+  # with systemd and a resolver of its own on port 53. The real client then
+  # connects with the link the installer printed.
+  install:
+    strategy:
+      fail-fast: false
+      matrix:
+        machine: [ubuntu-24.04, ubuntu-22.04, ubuntu-24.04-arm]
+    runs-on: ${{ matrix.machine }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: what this machine is
+        run: |
+          uname -srm
+          systemctl --version | head -n 1
+          sudo ss -lunp 'sport = :53' || true
+      - name: set a server up, connect through it, replace it, remove it
+        run: |
+          sudo -E env "PATH=$PATH" "GOMODCACHE=$(go env GOMODCACHE)" NOVRA_INSTALL_TEST=1 \
+            go test -v -count=1 -run '^TestInstaller$' ./internal/e2e

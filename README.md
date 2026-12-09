@@ -33,11 +33,69 @@ curl -LO https://github.com/iprodev/NovraServer/releases/latest/download/novra-s
 chmod +x novra-server-linux-amd64
 ```
 
-## Running a server
+## Setting up a server
 
-The server is a machine outside the censored network, a VPS for example. Point an `NS` record for the
-tunnel zone, for example `t.example.com`, at a name that resolves to the
-server, open port 53 for UDP and TCP, then:
+The server is a machine outside the censored network, a VPS for example,
+and it needs a domain whose DNS records you can change. On the machine:
+
+```sh
+curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh |
+  sudo sh -s -- -zone t.example.com
+```
+
+`t.example.com` is the tunnel's zone: a name under your domain that is used
+for nothing else. The installer fetches the newest release and compares it
+with the release's checksums, makes the server's key, and runs
+`novra-server` as a systemd service that starts with the machine, under a
+user of its own. Then it prints what is left for you to do, with your
+values filled in:
+
+1. Open port 53, for UDP and TCP, to the machine.
+2. Where the domain's DNS is kept, make two records: an `A` record that
+   gives a name to the machine, and an `NS` record that hands the zone to
+   that name.
+
+   ```
+   ns-t.example.com.   A    203.0.113.5
+   t.example.com.      NS   ns-t.example.com.
+   ```
+3. Give people the `novra://` link it prints.
+
+The same command, run again, brings the server to the newest release. The
+key is kept, so the links people have go on working; and if the new program
+does not start, the one that was running is put back.
+
+| Option            | What it does                                                        |
+|-------------------|---------------------------------------------------------------------|
+| `-zone ZONE`      | the tunnel's zone                                                   |
+| `-resolver ADDR`  | a resolver for the link that is printed; may be given more than once (`8.8.8.8` and `1.1.1.1` if not given) |
+| `-version vX.Y.Z` | the release to install, if not the latest                           |
+| `-from URL`       | where the release's files are, if not on GitHub                     |
+| `-binary FILE`    | install this file instead of fetching a release                     |
+| `-listen ADDR`    | the address to answer DNS on                                        |
+| `-- ARGUMENTS`    | more arguments for `novra-server run`, for example `-- -allow-ports 80,443` |
+| `-uninstall`      | remove the service and the program; the key stays                   |
+| `-uninstall -purge` | remove the key and the user as well                               |
+
+What it puts on the machine is the program in `/usr/local/bin`, the key in
+`/etc/novra-server/server.key`, the user `novra-server` and one systemd
+unit. It opens no port in any firewall and changes no other service: where
+the machine's own resolver has port 53 on loopback, as the one of systemd
+does, the server answers on the machine's address and leaves that resolver
+alone, and where another DNS server has the port, the installer says so and
+stops. The service may read its key and not change it, and can write
+nowhere on the machine.
+
+The installer is tried in this repository's workflow on Ubuntu 22.04 and
+24.04, on x86-64 and ARM: a machine is set up with it, and the real client
+connects with the link it printed. Other systems with systemd should take
+it the same way and have not been tried.
+
+## Running it by hand
+
+On a machine without systemd, or to run the server your own way: point the
+zone at the machine with the two records above, open port 53 for UDP and
+TCP, then:
 
 ```sh
 novra-server keygen -key server.key
@@ -55,6 +113,10 @@ key, and the resolvers to send queries through. Make one, listing the resolvers 
 ```sh
 novra-server link -zone t.example.com -key server.key -resolver 8.8.8.8 -resolver 1.1.1.1
 ```
+
+The installer prints such a link; on a server it set up, the key is
+`/etc/novra-server/server.key`, and making more links is a matter for root.
+People inside a censored network need the resolvers that answer there.
 
 A resolver can be reached in four ways. Mix them freely; the client uses
 whichever answer best:
@@ -117,7 +179,9 @@ make cross      # static binaries for every release target into ./dist
 The server is built on the core as a Go module, at the version `go.mod`
 names; `novra-server version` says which. The tests build `novra-server` and
 that core's client `novra`, start one against the other, and send a download
-through the tunnel (`go test -short ./...` leaves that out).
+through the tunnel (`go test -short ./...` leaves that out). The installer's
+test sets a real machine up and so runs only where it is asked to, as root:
+`NOVRA_INSTALL_TEST=1 go test -run '^TestInstaller$' ./internal/e2e`.
 
 ## Licence
 

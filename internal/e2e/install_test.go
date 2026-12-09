@@ -1,0 +1,515 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package e2e
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"os/exec"
+	"os/user"
+	"path/filepath"
+	"regexp"
+	"runtime"
+	"strconv"
+	"strings"
+	"syscall"
+	"testing"
+)
+
+// What the installer makes, and where.
+const (
+	installedProgram = "/usr/local/bin/novra-server"
+	installedDir     = "/etc/novra-server"
+	installedKey     = installedDir + "/server.key"
+	installedUnit    = "/etc/systemd/system/novra-server.service"
+	installedService = "novra-server"
+	installedUser    = "novra-server"
+)
+
+// installer is the script, as a path that holds wherever a test runs it
+// from.
+func installer(t *testing.T) string {
+	t.Helper()
+	script, err := filepath.Abs("../../install.sh")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(script); err != nil {
+		t.Fatal(err)
+	}
+	return script
+}
+
+// shells are the shells of this machine the installer has to run under:
+// it is written for any of them, and people pipe it into `sh`, which is a
+// different program from one system to the next.
+func shells(t *testing.T) [][]string {
+	t.Helper()
+	var found [][]string
+	for _, shell := range [][]string{{"sh"}, {"dash"}, {"bash"}, {"busybox", "sh"}} {
+		if _, err := exec.LookPath(shell[0]); err == nil {
+			found = append(found, shell)
+		}
+	}
+	if len(found) == 0 {
+		t.Skip("there is no shell here")
+	}
+	return found
+}
+
+// What is wrong with a command line is said before anything is looked at
+// or touched, whoever runs it and on whatever machine.
+func TestInstallerSaysWhatIsWrong(t *testing.T) {
+	script := installer(t)
+	for _, shell := range shells(t) {
+		for _, c := range []struct {
+			args []string
+			says string
+		}{
+			{nil, "say which zone the tunnel has"},
+			{[]string{"-zone"}, "-zone needs a value"},
+			{[]string{"-resolver", "8.8.8.8"}, "say which zone the tunnel has"},
+			{[]string{"-nonsense"}, "there is no option -nonsense"},
+			{[]string{"-zone", "t.example.com", "-purge"}, "-purge goes with -uninstall"},
+			// Nothing that a shell or systemd would read as more than
+			// a word gets as far as the service's command line.
+			{[]string{"-zone", "t.example.com reboot"}, "the zone may hold only"},
+			{[]string{"-zone", "t.example.com;reboot"}, "the zone may hold only"},
+			{[]string{"-zone", "t.example.com\nExecStartPre=/sbin/reboot"}, "the zone may hold only"},
+			{[]string{"-zone", "t.example.com", "-listen", "$(reboot):53"}, "the address to listen on may hold only"},
+			{[]string{"-zone", "t.example.com", "-version", "v1.0.0/../x y"}, "the version may hold only"},
+			{[]string{"-zone", "t.example.com", "-resolver", "8.8.8.8 -name x"}, "a resolver may hold only"},
+			{[]string{"-zone", "t.example.com", "--", "-upstream", "$(reboot)"}, "what follows -- may hold only"},
+			{[]string{"-zone", "t.example.com", "--", "-upstream", "%h:1080"}, "what follows -- may hold only"},
+			{[]string{"-zone", "t.example.com", "--", "-allow-ports", "80 443"}, "what follows -- may hold only"},
+			{[]string{"-zone", "t.example.com", "--", "-upstream", `"x"`}, "what follows -- may hold only"},
+			{[]string{"-zone", "t.example.com", "--", "-upstream", `a\b`}, "what follows -- may hold only"},
+		} {
+			cmd := exec.Command(shell[0], append(append(shell[1:], script), c.args...)...)
+			var stdout, stderr bytes.Buffer
+			cmd.Stdout, cmd.Stderr = &stdout, &stderr
+			err := cmd.Run()
+			if exit, ok := err.(*exec.ExitError); !ok || exit.ExitCode() != 1 {
+				t.Errorf("%s %q: %v, not exit status 1", shell, c.args, err)
+			}
+			if stdout.Len() != 0 || !strings.HasPrefix(stderr.String(), "install: ") || !strings.Contains(stderr.String(), c.says) {
+				t.Errorf("%s %q: wrote %q and complained %q; it should say: %s", shell, c.args, stdout.String(), stderr.String(), c.says)
+			}
+		}
+
+		out, err := exec.Command(shell[0], append(shell[1:], script, "-help")...).Output()
+		if err != nil || !strings.HasPrefix(string(out), "usage: install.sh -zone ZONE") || !strings.Contains(string(out), "-uninstall") {
+			t.Errorf("%s -help: %v\n%s", shell, err, out)
+		}
+	}
+}
+
+// People pipe the installer from a download into a shell. If the download
+// stops halfway, what has arrived must do nothing: the script is functions
+// up to its last line, which starts them.
+func TestInstallerCutShortDoesNothing(t *testing.T) {
+	script := installer(t)
+	whole, err := os.ReadFile(script)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !bytes.HasPrefix(whole, []byte("#!/bin/sh\n")) || bytes.Contains(whole, []byte("\r")) {
+		t.Error("the installer starts with #!/bin/sh and has no carriage returns")
+	}
+
+	// A stand-in for the first program the installer asks about the
+	// machine: it leaves a mark when called, and says this is no machine
+	// to install on.
+	dir := t.TempDir()
+	mark := filepath.Join(dir, "asked")
+	standIn := "#!/bin/sh\n: > " + mark + "\necho NotLinux\n"
+	if err := os.WriteFile(filepath.Join(dir, "uname"), []byte(standIn), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	asks := func(shell []string, text []byte) bool {
+		os.Remove(mark)
+		cmd := exec.Command(shell[0], append(shell[1:], "-s", "--", "-zone", "t.example.com")...)
+		cmd.Stdin = bytes.NewReader(text)
+		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
+		cmd.Run()
+		_, err := os.Stat(mark)
+		return err == nil
+	}
+
+	// Every cut at the end of a line, and every cut inside the last one.
+	var cuts []int
+	for i, c := range whole {
+		if c == '\n' {
+			cuts = append(cuts, i+1)
+		}
+	}
+	last := bytes.LastIndexByte(bytes.TrimRight(whole, "\n"), '\n') + 1
+	if got := strings.TrimSpace(string(whole[last:])); got != `main "$@"` {
+		t.Fatalf("the installer's last line is %q, not the one that starts it", got)
+	}
+	for i := last; i < len(whole); i++ {
+		cuts = append(cuts, i)
+	}
+	for _, shell := range shells(t) {
+		if !asks(shell, whole) {
+			t.Fatalf("%s: the whole installer did not get as far as asking about the machine: the test would see nothing", shell)
+		}
+		for _, cut := range cuts {
+			if cut >= len(bytes.TrimRight(whole, "\n")) {
+				continue // nothing is missing but the end of the last line
+			}
+			if asks(shell, whole[:cut]) {
+				t.Errorf("%s: cut after %d bytes of %d, the installer still started", shell, cut, len(whole))
+			}
+		}
+	}
+}
+
+// The installer, run for real, as the operator of a new machine runs it:
+// this machine becomes the server. It needs root and systemd, and leaves
+// the machine as it found it; the workflow gives it a runner of its own
+// (NOVRA_INSTALL_TEST=1).
+//
+// What it sees: a machine where something else answers DNS is left alone;
+// a first installation runs the server as a user of its own with a key it
+// can read and not change, and the link that is printed connects the real
+// client, which downloads through it; a second run brings a new program
+// and keeps the key; a new program that does not start gives way to the
+// one that ran; a release is fetched and compared with its checksums; and
+// what is removed is gone.
+func TestInstaller(t *testing.T) {
+	if os.Getenv("NOVRA_INSTALL_TEST") == "" {
+		t.Skip("it installs a service on the machine it runs on: only where NOVRA_INSTALL_TEST is set")
+	}
+	if os.Geteuid() != 0 {
+		t.Fatal("the installer needs root")
+	}
+	for _, path := range []string{installedProgram, installedDir, installedUnit} {
+		if _, err := os.Stat(path); err == nil {
+			t.Fatalf("%s is already here: this is not a machine to try the installer on", path)
+		}
+	}
+	script := installer(t)
+	b := newBench(t)
+	server, novra := b.programs()
+	d := newDestinations(t)
+
+	const zone = "t.example.com"
+	install := func(args ...string) (stdout, stderr string, err error) {
+		return b.run(exec.Command("sh", append([]string{script}, args...)...))
+	}
+	sh := func(line string) string {
+		out, _ := exec.Command("sh", "-c", line).CombinedOutput()
+		return strings.TrimSpace(string(out))
+	}
+	t.Cleanup(func() {
+		if t.Failed() {
+			t.Logf("the unit:\n%s", sh("cat "+installedUnit))
+			t.Logf("the service:\n%s", sh("systemctl status --no-pager -l "+installedService+"; journalctl --no-pager -n 60 -u "+installedService))
+			t.Logf("port 53:\n%s", sh("ss -lunp 'sport = :53'; ss -ltnp 'sport = :53'"))
+		}
+		out, complaints, err := install("-uninstall", "-purge")
+		t.Logf("in the end: %s%s (%v)", out, complaints, err)
+	})
+
+	// This machine's address, found as the installer finds it.
+	probe, err := net.Dial("udp4", "1.1.1.1:53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	address := probe.LocalAddr().(*net.UDPAddr).IP.String()
+	probe.Close()
+	// Whether a resolver of the machine has port 53 on loopback, as the
+	// one of systemd does: then the server answers on the machine's own
+	// address and leaves that resolver alone.
+	wantListen := ":53"
+	if held, err := net.ListenPacket("udp4", "127.0.0.53:53"); err != nil {
+		wantListen = address + ":53"
+	} else {
+		held.Close()
+	}
+	t.Logf("this machine is %s; the server should answer DNS on %s", address, wantListen)
+
+	// What the server is given beside its zone and key: it may connect to
+	// this machine, where the test's destinations are, and only to the
+	// port of one of them.
+	fromFile := []string{"-zone", zone, "-binary", server, "-resolver", address}
+	narrowed := []string{"--", "-allow-private", "-allow-ports", d.port()}
+
+	sum := func(path string) string {
+		t.Helper()
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		h := sha256.Sum256(data)
+		return hex.EncodeToString(h[:])
+	}
+	running := func() int {
+		t.Helper()
+		if is := sh("systemctl is-active " + installedService); is != "active" {
+			t.Fatalf("the service is %s", is)
+		}
+		pid, err := strconv.Atoi(sh("systemctl show -p MainPID --value " + installedService))
+		if err != nil || pid == 0 {
+			t.Fatalf("the service has no process: %v", err)
+		}
+		return pid
+	}
+	publicKey := func() string {
+		t.Helper()
+		return b.must("pubkey", exec.Command(server, "pubkey", "-key", installedKey))
+	}
+	linkOf := func(stdout string) string {
+		t.Helper()
+		found := regexp.MustCompile(`(?m)^\s+(novra://\S+)$`).FindStringSubmatch(stdout)
+		if found == nil {
+			t.Fatalf("the installer printed no link:\n%s", stdout)
+		}
+		return found[1]
+	}
+	has := func(what, text string, parts ...string) {
+		t.Helper()
+		for _, part := range parts {
+			if !strings.Contains(text, part) {
+				t.Errorf("%s does not say %q:\n%s", what, part, text)
+			}
+		}
+	}
+	connects := func(link string) {
+		t.Helper()
+		fetch, stop := b.connect(novra, link, d)
+		d.carries(t, fetch)
+		stop()
+	}
+
+	// Something else answers DNS on this machine's address: it is left
+	// alone, and nothing is installed beside it.
+	t.Log("— a machine where something else answers DNS")
+	other, err := net.ListenPacket("udp4", address+":53")
+	if err != nil {
+		t.Fatal(err)
+	}
+	out, complaints, err := install(append(fromFile, narrowed...)...)
+	other.Close()
+	if err == nil {
+		t.Fatalf("it installed beside another DNS server:\n%s", out)
+	}
+	has("the refusal", complaints, "Port 53 is taken on this machine", "something already answers DNS here, at "+address+":53")
+	for _, path := range []string{installedProgram, installedProgram + ".new", installedUnit, installedKey} {
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("refusing, it left %s", path)
+		}
+	}
+
+	// The first installation.
+	t.Log("— a first installation")
+	out, complaints, err = install(append(fromFile, narrowed...)...)
+	if err != nil {
+		t.Fatalf("installing: %v\n%s\n%s", err, out, complaints)
+	}
+	t.Logf("\n%s", out)
+	has("the installer", out,
+		"It runs as the service novra-server for the zone "+zone+", and answers DNS on "+wantListen+".",
+		"ns-t.example.com.   A    "+address,
+		"t.example.com.   NS   ns-t.example.com.",
+		"It sends their queries through "+address+".",
+		"The key is "+installedKey)
+	if strings.Contains(out, "takes the place of") {
+		t.Error("a first installation says it takes the place of another")
+	}
+	link := linkOf(out)
+	if want := b.must("link", exec.Command(server, "link", "-zone", zone, "-key", installedKey, "-resolver", address)); link != want {
+		t.Errorf("the link printed is not the one of this server's key:\n%s\n%s", link, want)
+	}
+	first := running()
+	if is := sh("systemctl is-enabled " + installedService); is != "enabled" {
+		t.Errorf("the service is %s, so it would not start with the machine", is)
+	}
+	// It runs as its own user, which may read the key and not change it.
+	as, err := user.Lookup(installedUser)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if info, err := os.Stat("/proc/" + strconv.Itoa(first)); err != nil {
+		t.Fatal(err)
+	} else if owner := strconv.Itoa(int(info.Sys().(*syscall.Stat_t).Uid)); owner != as.Uid || owner == "0" {
+		t.Errorf("the server runs as user %s, not as %s (%s)", owner, installedUser, as.Uid)
+	}
+	for path, want := range map[string]os.FileMode{installedKey: 0o640, installedDir: 0o750} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		owner := info.Sys().(*syscall.Stat_t)
+		if info.Mode().Perm() != want || owner.Uid != 0 || strconv.Itoa(int(owner.Gid)) != as.Gid {
+			t.Errorf("%s is %v of user %d and group %d; it should be %v of root and the group of %s (%s)",
+				path, info.Mode().Perm(), owner.Uid, owner.Gid, want, installedUser, as.Gid)
+		}
+	}
+	if sum(installedProgram) != sum(server) {
+		t.Error("the program installed is not the one given")
+	}
+	key := publicKey()
+	connects(link)
+
+	// A second run brings a new program in, and keeps the key: the links
+	// people already have go on working.
+	t.Log("— a second run")
+	out, complaints, err = install(append(fromFile, narrowed...)...)
+	if err != nil {
+		t.Fatalf("a second run: %v\n%s\n%s", err, out, complaints)
+	}
+	has("the second run", out, "It takes the place of: novra-server ")
+	if again := linkOf(out); again != link || publicKey() != key {
+		t.Errorf("a second run changed the key or the link: %s", again)
+	}
+	second := running()
+	if second == first {
+		t.Error("a second run left the old process running")
+	}
+	connects(link)
+
+	// A new one that does not start: the one that ran comes back.
+	t.Log("— a new server that does not start")
+	before := sh("cat " + installedUnit)
+	out, complaints, err = install(append(fromFile, "--", "-mode", "nonsense")...)
+	if err == nil {
+		t.Fatalf("a server that cannot start was installed:\n%s", out)
+	}
+	t.Logf("\n%s", complaints)
+	has("the installer", complaints, "the one that ran before is back")
+	if after := sh("cat " + installedUnit); after != before {
+		t.Errorf("the unit of the server that ran is not back:\n%s", after)
+	}
+	running()
+	connects(link)
+
+	// A release, fetched: what is fetched is compared with the release's
+	// checksums, and what does not match them is not installed.
+	t.Log("— a release's files")
+	file := "novra-server-linux-" + runtime.GOARCH
+	program, err := os.ReadFile(server)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sums := ""
+	release := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/" + file:
+			w.Write(program)
+		case "/sha256sums.txt":
+			fmt.Fprint(w, sums)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer release.Close()
+	fetched := append([]string{"-zone", zone, "-from", release.URL + "/", "-resolver", address}, narrowed...)
+	good := sha256.Sum256(program)
+	bad := sha256.Sum256([]byte("another program"))
+	line := func(h [32]byte, name string) string { return hex.EncodeToString(h[:]) + "  " + name + "\n" }
+	held := running()
+	for _, c := range []struct {
+		sums, says string
+	}{
+		{line(bad, file), "what was fetched is not what the checksums of the release name"},
+		{line(good, file+".exe") + line(good, "x"+file), "the checksums of the release do not name " + file},
+		{"", "the checksums of the release do not name " + file},
+	} {
+		sums = c.sums
+		out, complaints, err := install(fetched...)
+		if err == nil {
+			t.Fatalf("with the checksums %q the program was installed:\n%s", c.sums, out)
+		}
+		has("the refusal", complaints, c.says)
+		if running() != held {
+			t.Errorf("with the checksums %q the running server was touched", c.sums)
+		}
+		if _, err := os.Stat(installedProgram + ".new"); err == nil {
+			t.Error("the program that was refused was left behind")
+		}
+	}
+	sums = line(bad, "novra-server-linux-other") + line(good, file)
+	out, complaints, err = install(fetched...)
+	if err != nil {
+		t.Fatalf("installing what was fetched: %v\n%s\n%s", err, out, complaints)
+	}
+	has("the installer", out, "Fetching "+release.URL+"/"+file)
+	if linkOf(out) != link || sum(installedProgram) != sum(server) {
+		t.Error("what was fetched is not what is installed, or the link changed")
+	}
+	if running() == held {
+		t.Error("the fetched program was not started")
+	}
+	connects(link)
+
+	// The same from where releases really are: the newest one, with
+	// nothing given but the zone. The server has its own rules now, so
+	// the test's destinations, on this machine, are out of its reach.
+	t.Log("— the newest release, from GitHub")
+	out, complaints, err = install("-zone", zone, "-resolver", address)
+	if err != nil {
+		t.Fatalf("installing the newest release: %v\n%s\n%s", err, out, complaints)
+	}
+	t.Logf("\n%s", out)
+	is := b.must("version", exec.Command(installedProgram, "version"))
+	if !regexp.MustCompile(`^novra-server v\d+\.\d+\.\d+ \(commit [0-9a-f]+, built \S+, core v\d+\.\d+\.\d+\)$`).MatchString(is) {
+		t.Errorf("what was fetched from the releases says it is: %s", is)
+	}
+	has("the installer", out, is, "Fetching https://github.com/iprodev/NovraServer/releases/latest/download/"+file)
+	if linkOf(out) != link {
+		t.Error("the newest release came with another link")
+	}
+	if unit := sh("cat " + installedUnit); strings.Contains(unit, "-allow-private") {
+		t.Errorf("the unit kept what an earlier run gave the server:\n%s", unit)
+	}
+	running()
+
+	// Removed, the service and the program are gone and the key stays;
+	// installed again, the server is the one people's links are for.
+	t.Log("— removing it")
+	out, complaints, err = install("-uninstall")
+	if err != nil {
+		t.Fatalf("removing: %v\n%s\n%s", err, out, complaints)
+	}
+	has("the installer", out, "Its key is still in "+installedDir)
+	for _, path := range []string{installedProgram, installedUnit} {
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("removed, %s is still there", path)
+		}
+	}
+	if is := sh("systemctl is-active " + installedService); is == "active" {
+		t.Error("removed, the service still runs")
+	}
+	if publicKey() != key {
+		t.Error("removing the server changed its key")
+	}
+	out, complaints, err = install(append(fromFile, narrowed...)...)
+	if err != nil {
+		t.Fatalf("installing again: %v\n%s\n%s", err, out, complaints)
+	}
+	if linkOf(out) != link {
+		t.Error("installed again, the server has another key")
+	}
+	connects(link)
+
+	out, complaints, err = install("-uninstall", "-purge")
+	if err != nil {
+		t.Fatalf("removing all of it: %v\n%s\n%s", err, out, complaints)
+	}
+	for _, path := range []string{installedProgram, installedUnit, installedDir} {
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("removed with its key, %s is still there", path)
+		}
+	}
+	if _, err := user.Lookup(installedUser); err == nil {
+		t.Errorf("removed with its key, the user %s is still there", installedUser)
+	}
+}
