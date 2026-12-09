@@ -2,7 +2,7 @@ module github.com/iprodev/novraserver
 
 go 1.26.2
 
-require github.com/iprodev/novracore v0.0.0-20261209103103-7968071395af
+require github.com/iprodev/novracore v0.16.0
 
 require (
 	github.com/andybalholm/brotli v1.0.6 // indirect
