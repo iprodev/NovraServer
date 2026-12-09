@@ -97,7 +97,12 @@ func TestWithTheRealClient(t *testing.T) {
 	version := must("the core's version", command("go", "list", "-m", "-f", "{{.Version}}", core))
 	must("building the client novra of the core "+version, command("go", "install", core+"/cmd/novra@"+version))
 	novra := filepath.Join(dir, "novra")
-	t.Logf("%s; the client: %s", must("version", command(server, "version")), must("version", command(novra, "version")))
+	// Each says which core it is, and it is the same one.
+	is, client := must("version", command(server, "version")), must("version", command(novra, "version"))
+	t.Logf("%s; the client: %s", is, client)
+	if !strings.Contains(is, "core "+version+")") || client != "novra "+version {
+		t.Errorf("the core in go.mod is %s", version)
+	}
 
 	// What is downloaded, and a second destination that will be refused.
 	blob := bytes.Repeat([]byte("Novra carries this through DNS. "), 4096) // 128 KiB
