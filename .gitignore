@@ -12,3 +12,7 @@ coverage.*
 .vscode/
 *.swp
 .DS_Store
+
+# The program itself, when it is built here by hand
+/novra-server
+/novra-server.exe
