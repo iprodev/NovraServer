@@ -1,0 +1,30 @@
+name: check
+
+# The server program, checked and tested: its own command line, and the
+# real client of the core it is built on, run against it.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: gofmt
+        run: make fmt-check
+      - name: licences (headers and dependencies)
+        run: make license-check
+      - name: vet
+        run: make vet
+      - name: test
+        run: go test -race -v ./...
