@@ -262,7 +262,7 @@ func TestInstaller(t *testing.T) {
 	// this machine, where the test's destinations are, and only to the
 	// port of one of them.
 	fromFile := []string{"-zone", zone, "-binary", server, "-resolver", address}
-	narrowed := []string{"--", "-allow-private", "-allow-ports", d.port()}
+	narrowed := []string{"--", "-allow-private", "-allow-ports", d.ports()}
 
 	sum := func(path string) string {
 		t.Helper()
@@ -306,8 +306,8 @@ func TestInstaller(t *testing.T) {
 	}
 	connects := func(link string) {
 		t.Helper()
-		fetch, stop := b.connect(novra, link, d)
-		d.carries(t, fetch)
+		fetch, proxy, stop := b.connect(novra, link, d)
+		d.carries(t, fetch, proxy)
 		stop()
 	}
 

@@ -7,10 +7,12 @@ package e2e
 import (
 	"bytes"
 	"crypto/sha256"
+	"fmt"
 	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"net/url"
 	"os"
 	"os/exec"
@@ -150,6 +152,9 @@ func (b *bench) programs() (server, novra string) {
 type destinations struct {
 	blob          []byte
 	origin, other *httptest.Server
+	// toTheEnd answers once the request has ended, as a program does
+	// that reads to the end of it; it is allowed too.
+	toTheEnd string
 }
 
 func newDestinations(t *testing.T) *destinations {
@@ -160,29 +165,51 @@ func newDestinations(t *testing.T) *destinations {
 		return s
 	}
 	d.origin, d.other = serve(), serve()
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { ln.Close() })
+	go func() {
+		for {
+			conn, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				defer conn.Close()
+				conn.SetDeadline(time.Now().Add(time.Minute))
+				if request, err := io.ReadAll(conn); err == nil {
+					fmt.Fprintf(conn, "%d bytes, to the end", len(request))
+				}
+			}()
+		}
+	}()
+	d.toTheEnd = ln.Addr().String()
 	return d
 }
 
-// addr is the allowed destination as host:port, and port its port: what
-// the server is given with -allow-ports.
+// addr is the allowed destination as host:port, and ports the ports of
+// the allowed ones: what the server is given with -allow-ports.
 func (d *destinations) addr() string { return strings.TrimPrefix(d.origin.URL, "http://") }
 
-func (d *destinations) port() string {
+func (d *destinations) ports() string {
 	_, port, _ := net.SplitHostPort(d.addr())
-	return port
+	_, end, _ := net.SplitHostPort(d.toTheEnd)
+	return port + "," + end
 }
 
 // connect is the client's side: the link kept as a profile, a proxy on a
 // port of its own, the test's destination as the sign that the tunnel
 // carries, and `novra connect`. It gives what fetches through the proxy,
-// and what ends the client.
-func (b *bench) connect(novra, link string, d *destinations) (fetch func(target string) ([]byte, error), stop func()) {
+// the proxy, and what ends the client.
+func (b *bench) connect(novra, link string, d *destinations) (fetch func(target string) ([]byte, error), proxy string, stop func()) {
 	b.t.Helper()
 	store, err := os.MkdirTemp(b.dir, "store")
 	if err != nil {
 		b.t.Fatal(err)
 	}
-	proxy := "127.0.0.1:" + strconv.Itoa(freePort(b.t))
+	proxy = "127.0.0.1:" + strconv.Itoa(freePort(b.t))
 	id := b.must("profile add", b.command(novra, "profile", "add", "-dir", store, link))
 	b.must("settings", b.command(novra, "settings", "set", "-dir", store, "socks5.listen", proxy))
 	b.must("settings", b.command(novra, "settings", "set", "-dir", store, "health.targets", d.addr()))
@@ -202,12 +229,13 @@ func (b *bench) connect(novra, link string, d *destinations) (fetch func(target 
 		}
 		defer resp.Body.Close()
 		return io.ReadAll(resp.Body)
-	}, stop
+	}, proxy, stop
 }
 
-// carries downloads through a tunnel that has just been asked for, and
-// sees that what the server was told to refuse is refused.
-func (d *destinations) carries(t *testing.T, fetch func(target string) ([]byte, error)) {
+// carries downloads through a tunnel that has just been asked for, sees
+// that what the server was told to refuse is refused, and that a request
+// whose end is waited for gets its answer: the end of sending goes through.
+func (d *destinations) carries(t *testing.T, fetch func(target string) ([]byte, error), proxy string) {
 	t.Helper()
 	// Connecting takes a moment; until then the proxy is not there.
 	var got []byte
@@ -237,6 +265,45 @@ func (d *destinations) carries(t *testing.T, fetch func(target string) ([]byte, 
 	if got, err := fetch(d.origin.URL); err != nil || len(got) != len(d.blob) {
 		t.Errorf("after a refusal: %d bytes, %v", len(got), err)
 	}
+
+	// A request, and the end of it.
+	conn, err := net.DialTimeout("tcp", proxy, 10*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer conn.Close()
+	conn.SetDeadline(time.Now().Add(30 * time.Second))
+	if err := socks5Connect(conn, d.toTheEnd); err != nil {
+		t.Fatalf("through the proxy to %s: %v", d.toTheEnd, err)
+	}
+	conn.Write(bytes.Repeat([]byte("r"), 1000))
+	conn.(*net.TCPConn).CloseWrite()
+	if got, err := io.ReadAll(conn); string(got) != "1000 bytes, to the end" || err != nil {
+		t.Errorf("a destination that answers at the end of the request: %q, %v", got, err)
+	}
+}
+
+// socks5Connect asks a SOCKS5 proxy, with no password, for a connection to
+// an IPv4 address.
+func socks5Connect(conn net.Conn, to string) error {
+	addr, err := netip.ParseAddrPort(to)
+	if err != nil {
+		return err
+	}
+	ip := addr.Addr().As4()
+	request := append([]byte{5, 1, 0, 5, 1, 0, 1}, ip[:]...)
+	request = append(request, byte(addr.Port()>>8), byte(addr.Port()))
+	if _, err := conn.Write(request); err != nil {
+		return err
+	}
+	reply := make([]byte, 2+10)
+	if _, err := io.ReadFull(conn, reply); err != nil {
+		return err
+	}
+	if reply[0] != 5 || reply[1] != 0 || reply[3] != 0 {
+		return fmt.Errorf("the proxy answered %v", reply)
+	}
+	return nil
 }
 
 // The two programs as people run them: a key is made, the server is
@@ -258,9 +325,9 @@ func TestWithTheRealClient(t *testing.T) {
 	b.must("keygen", b.command(server, "keygen", "-key", key))
 	dns := "127.0.0.1:" + strconv.Itoa(freePort(t))
 	b.start("novra-server", exec.Command(server, "run", "-zone", "t.example", "-key", key,
-		"-listen", dns, "-allow-private", "-allow-ports", d.port()))
+		"-listen", dns, "-allow-private", "-allow-ports", d.ports()))
 	link := b.must("link", b.command(server, "link", "-zone", "t.example", "-key", key, "-resolver", dns, "-name", "Test"))
 
-	fetch, _ := b.connect(novra, link, d)
-	d.carries(t, fetch)
+	fetch, proxy, _ := b.connect(novra, link, d)
+	d.carries(t, fetch, proxy)
 }
