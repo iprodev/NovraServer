@@ -371,8 +371,9 @@ EOF
 	say "2. Where the DNS of the domain is kept, make two records:"
 	say
 	if [ -n "$ns" ]; then
-		say "     $ns.   A    ${address:-the address of this machine}"
-		say "     $zone.   NS   $ns."
+		record="     %-$((${#ns} + 1))s  %-4s %s\n"
+		# shellcheck disable=SC2059 # the format is made here: its width is the longer name's
+		printf "$record" "$ns." A "${address:-the address of this machine}" "$zone." NS "$ns."
 	else
 		say "     a name outside $zone, with an A record: ${address:-the address of this machine}"
 		say "     $zone.   NS   that name"
@@ -398,8 +399,9 @@ EOF
 		say "     novra-server link -zone $zone -key $KEY -resolver ADDRESS ..."
 	fi
 	say
-	say "The key is $KEY. Keep a copy of it: links work only with the server"
-	say "that has it. What the server does: journalctl -u $SERVICE -f"
+	say "The key is $KEY. Keep a copy of it: the links people"
+	say "have work only with a server that has this key. What the server does:"
+	say "  journalctl -u $SERVICE -f"
 }
 
 # Nothing runs before the whole script has arrived.

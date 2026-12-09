@@ -111,8 +111,9 @@ func TestInstallerSaysWhatIsWrong(t *testing.T) {
 }
 
 // People pipe the installer from a download into a shell. If the download
-// stops halfway, what has arrived must do nothing: the script is functions
-// up to its last line, which starts them.
+// stops halfway, what has arrived must do nothing: up to its last line the
+// script only names things and defines functions, and the last line starts
+// them.
 func TestInstallerCutShortDoesNothing(t *testing.T) {
 	script := installer(t)
 	whole, err := os.ReadFile(script)
@@ -122,50 +123,71 @@ func TestInstallerCutShortDoesNothing(t *testing.T) {
 	if !bytes.HasPrefix(whole, []byte("#!/bin/sh\n")) || bytes.Contains(whole, []byte("\r")) {
 		t.Error("the installer starts with #!/bin/sh and has no carriage returns")
 	}
-
-	// A stand-in for the first program the installer asks about the
-	// machine: it leaves a mark when called, and says this is no machine
-	// to install on.
-	dir := t.TempDir()
-	mark := filepath.Join(dir, "asked")
-	standIn := "#!/bin/sh\n: > " + mark + "\necho NotLinux\n"
-	if err := os.WriteFile(filepath.Join(dir, "uname"), []byte(standIn), 0o755); err != nil {
-		t.Fatal(err)
+	text := bytes.TrimRight(whole, "\n")
+	lines := strings.Split(string(text), "\n")
+	if got := lines[len(lines)-1]; got != `main "$@"` {
+		t.Fatalf("the installer's last line is %q, not the one that starts it", got)
 	}
-	asks := func(shell []string, text []byte) bool {
-		os.Remove(mark)
-		cmd := exec.Command(shell[0], append(shell[1:], "-s", "--", "-zone", "t.example.com")...)
+
+	// What stands outside the functions: comments, the shell's settings,
+	// names given to fixed values, and nothing that runs a program or
+	// looks at the machine.
+	outside := regexp.MustCompile(`^(#.*|set -[a-z]+|[A-Za-z_]+=[A-Za-z0-9_./:$-]*|export [A-Z_]+)?$`)
+	begins := regexp.MustCompile(`^[a-z_]+\(\) \{( .* \})?$`)
+	document := regexp.MustCompile(`<< '?([A-Z]+)'?$`)
+	inside, until := false, ""
+	for i, line := range lines[:len(lines)-1] {
+		switch {
+		case until != "":
+			if line == until {
+				until = ""
+			}
+			continue
+		case inside && line == "}":
+			inside = false
+		case inside && (line == "" || strings.HasPrefix(line, "\t")):
+		case !inside && begins.MatchString(line):
+			inside = !strings.HasSuffix(line, " }")
+		case !inside && outside.MatchString(line):
+		default:
+			t.Errorf("line %d would run before the whole script has arrived: %s", i+1, line)
+		}
+		if found := document.FindStringSubmatch(line); found != nil {
+			until = found[1]
+		}
+	}
+	if inside || until != "" {
+		t.Error("the installer ends inside a function or a document")
+	}
+
+	// And so each shell takes it: the whole script, given an argument it
+	// refuses, says so, which is the sign that it started; cut anywhere, it
+	// does not get that far. The argument is one it refuses before it looks
+	// at the machine, so the test changes nothing wherever it runs.
+	const sign = "-purge goes with -uninstall"
+	starts := func(shell []string, text []byte) bool {
+		cmd := exec.Command(shell[0], append(shell[1:], "-s", "--", "-zone", "t.example.com", "-purge")...)
 		cmd.Stdin = bytes.NewReader(text)
-		cmd.Env = append(os.Environ(), "PATH="+dir+string(os.PathListSeparator)+os.Getenv("PATH"))
-		cmd.Run()
-		_, err := os.Stat(mark)
-		return err == nil
+		out, _ := cmd.CombinedOutput()
+		return bytes.Contains(out, []byte(sign))
 	}
-
 	// Every cut at the end of a line, and every cut inside the last one.
 	var cuts []int
-	for i, c := range whole {
+	for i, c := range text {
 		if c == '\n' {
 			cuts = append(cuts, i+1)
 		}
 	}
-	last := bytes.LastIndexByte(bytes.TrimRight(whole, "\n"), '\n') + 1
-	if got := strings.TrimSpace(string(whole[last:])); got != `main "$@"` {
-		t.Fatalf("the installer's last line is %q, not the one that starts it", got)
-	}
-	for i := last; i < len(whole); i++ {
+	for i := cuts[len(cuts)-1] + 1; i < len(text); i++ {
 		cuts = append(cuts, i)
 	}
 	for _, shell := range shells(t) {
-		if !asks(shell, whole) {
-			t.Fatalf("%s: the whole installer did not get as far as asking about the machine: the test would see nothing", shell)
+		if !starts(shell, whole) {
+			t.Fatalf("%s: the whole installer does not say %q: the test would see nothing", shell, sign)
 		}
 		for _, cut := range cuts {
-			if cut >= len(bytes.TrimRight(whole, "\n")) {
-				continue // nothing is missing but the end of the last line
-			}
-			if asks(shell, whole[:cut]) {
-				t.Errorf("%s: cut after %d bytes of %d, the installer still started", shell, cut, len(whole))
+			if starts(shell, text[:cut]) {
+				t.Errorf("%s: cut after %d bytes of %d, the installer still started", shell, cut, len(text))
 			}
 		}
 	}
@@ -317,10 +339,10 @@ func TestInstaller(t *testing.T) {
 	t.Logf("\n%s", out)
 	has("the installer", out,
 		"It runs as the service novra-server for the zone "+zone+", and answers DNS on "+wantListen+".",
-		"ns-t.example.com.   A    "+address,
-		"t.example.com.   NS   ns-t.example.com.",
+		"     ns-t.example.com.  A    "+address+"\n",
+		"     t.example.com.     NS   ns-t.example.com.\n",
 		"It sends their queries through "+address+".",
-		"The key is "+installedKey)
+		"The key is "+installedKey+".")
 	if strings.Contains(out, "takes the place of") {
 		t.Error("a first installation says it takes the place of another")
 	}
