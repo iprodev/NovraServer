@@ -1,10 +1,11 @@
 name: build
 
 # novra-server, for every kind of machine a release carries.
+#
+# Run by hand: since 2026-12-10 only the Android app is tested and released
+# on every change (the owner's choice); the server waits, and is built
+# when it is taken up again or before one of its releases.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
   workflow_call:
     inputs:

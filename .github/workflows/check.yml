@@ -3,10 +3,11 @@ name: check
 # The server program, checked and tested: its own command line, the real
 # client of the core it is built on, run against it, and the installer, run
 # on a machine of its own.
+#
+# Run by hand: since 2026-12-10 only the Android app is tested and released
+# on every change (the owner's choice); the server waits, and is checked
+# when it is taken up again or before one of its releases.
 on:
-  push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
   workflow_call:
 
