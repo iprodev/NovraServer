@@ -199,12 +199,12 @@ func TestInstallerCutShortDoesNothing(t *testing.T) {
 // (NOVRA_INSTALL_TEST=1).
 //
 // What it sees: a machine where something else answers DNS is left alone;
-// a first installation runs the server as a user of its own with a key it
-// can read and not change, and the link that is printed connects the real
-// client, which downloads through it; a second run brings a new program
-// and keeps the key; a new program that does not start gives way to the
-// one that ran; a release is fetched and compared with its checksums; and
-// what is removed is gone.
+// a server that cannot start is not left trying; a first installation runs
+// the server as a user of its own with a key it can read and not change,
+// and the link that is printed connects the real client, which downloads
+// through it; a second run brings a new program and keeps the key; a new
+// program that does not start gives way to the one that ran; a release is
+// fetched and compared with its checksums; and what is removed is gone.
 func TestInstaller(t *testing.T) {
 	if os.Getenv("NOVRA_INSTALL_TEST") == "" {
 		t.Skip("it installs a service on the machine it runs on: only where NOVRA_INSTALL_TEST is set")
@@ -328,6 +328,21 @@ func TestInstaller(t *testing.T) {
 		if _, err := os.Stat(path); err == nil {
 			t.Errorf("refusing, it left %s", path)
 		}
+	}
+
+	// A server that cannot start, on a machine that has none: the
+	// installer says so, and leaves nothing that goes on trying.
+	t.Log("— a first server that does not start")
+	out, complaints, err = install(append(fromFile, "--", "-mode", "nonsense")...)
+	if err == nil {
+		t.Fatalf("a server that cannot start was installed:\n%s", out)
+	}
+	has("the installer", complaints, `unknown mode "nonsense"`, "novra-server did not stay up; what it said is above")
+	if is := sh("systemctl is-active " + installedService); is == "active" || is == "activating" {
+		t.Errorf("the server that cannot start is %s", is)
+	}
+	if is := sh("systemctl is-enabled " + installedService); is != "disabled" {
+		t.Errorf("the server that cannot start is %s, so it would be tried again with the machine", is)
 	}
 
 	// The first installation.
@@ -492,6 +507,15 @@ func TestInstaller(t *testing.T) {
 	if unit := sh("cat " + installedUnit); strings.Contains(unit, "-allow-private") {
 		t.Errorf("the unit kept what an earlier run gave the server:\n%s", unit)
 	}
+	running()
+
+	// And a release that is named.
+	out, complaints, err = install("-zone", zone, "-version", "v0.16.0", "-resolver", address)
+	if err != nil {
+		t.Fatalf("installing the release v0.16.0: %v\n%s\n%s", err, out, complaints)
+	}
+	has("the installer", out, "Fetching https://github.com/iprodev/NovraServer/releases/download/v0.16.0/"+file,
+		"\nnovra-server v0.16.0 (commit ", "It takes the place of: "+is)
 	running()
 
 	// Removed, the service and the program are gone and the key stays;

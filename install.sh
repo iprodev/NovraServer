@@ -280,12 +280,15 @@ Description=Novra server, the DNS tunnel of $zone
 Documentation=$REPO
 After=network-online.target
 Wants=network-online.target
+# It is started again however often it takes: after a boot, the address it
+# answers on may not be there yet.
+StartLimitIntervalSec=0
 
 [Service]
 ExecStart=$BIN run -zone $zone -key $KEY -listen $listen$extra
 User=$RUNAS
 Group=$RUNAS
-Restart=on-failure
+Restart=always
 RestartSec=2
 LimitNOFILE=65536
 
@@ -294,7 +297,7 @@ AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 
-# It reads its key and writes nothing.
+# It reads its key, and the machine's files are not its to change.
 ProtectSystem=strict
 ProtectHome=true
 PrivateTmp=true

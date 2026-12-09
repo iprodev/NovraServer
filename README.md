@@ -83,8 +83,8 @@ unit. It opens no port in any firewall and changes no other service: where
 the machine's own resolver has port 53 on loopback, as the one of systemd
 does, the server answers on the machine's address and leaves that resolver
 alone, and where another DNS server has the port, the installer says so and
-stops. The service may read its key and not change it, and can write
-nowhere on the machine.
+stops. The service may read its key and not change it, and the rest of the
+machine's files are read-only to it.
 
 The installer is tried in this repository's workflow on Ubuntu 22.04 and
 24.04, on x86-64 and ARM: a machine is set up with it, and the real client
