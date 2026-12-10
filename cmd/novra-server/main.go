@@ -1,9 +1,10 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Command novra-server runs the server side of a Novra DNS tunnel. The
-// tunnel itself, both ends of it, is in the core
-// (github.com/iprodev/novracore); this is the program a server's operator
-// runs: its command line, its key file, and the links it hands out.
+// Command novra-server runs a Novra server: its ways in (TLS and DNS), its
+// users, and the links it hands out. The protocol itself, both ends of it,
+// is in the core (github.com/iprodev/novracore); this is the program a
+// server's operator runs: its command line, around the server's
+// configuration file.
 package main
 
 import (
@@ -54,23 +55,37 @@ func about() string {
 
 const usage = `usage:
   novra-server version
+  novra-server init [-config FILE] [-zone ZONE] [-resolver ADDR...] [-name NAME]
+                    [-address ADDR] [-acme] [-decoy HOST:PORT] [-user NAME]
+                    [-keyless] [-key FILE] [-api ADDR|off] [-qr]
+      write a first configuration: the server's key, a certificate of its
+      own, a way in over DNS for -zone and over TLS for -name or -address,
+      the management API on the loopback, and a first user, whose link it
+      prints; it never overwrites a configuration
+  novra-server run [-config FILE] [-v]
+      serve what the configuration says (/etc/novra-server/config.json
+      unless -config names another); SIGHUP reads it again
+  novra-server user add NAME [-quota 50GB] [-days 30 | -expires DATE] [-note TEXT] [-qr]
+  novra-server user list
+  novra-server user show NAME [-qr]
+  novra-server user set NAME [-quota Q] [-days N | -expires DATE|never] [-on | -off]
+                        [-reset] [-new-key] [-note TEXT]
+  novra-server user del NAME
+      the users and their links (with -qr, as a QR code too): through the
+      running server where it answers, else in the file; each takes -config
   novra-server keygen -key FILE
       create a private key file and print its public key
   novra-server pubkey -key FILE
       print the public key of a private key file
+
+  The older way, for servers set up before the configuration file, serves
+  DNS alone to links without a user key:
+  novra-server run -zone ZONE -key FILE [-listen :53] [-mode relay|pipe]
+                   [-upstream HOST:PORT] [-allow-ports 80,443] [-allow-private] [-v]
   novra-server link -zone ZONE (-key FILE | -pubkey HEX) -resolver ADDR [-resolver ADDR...]
-                    [-protocol novra|dnstt] [-exit relay|socks5] [-name NAME] [-stealth]
-                    [-record txt|aaaa]
-      print a novra:// link for clients; a resolver is an IP address for
-      DNS over UDP, or tcp://IP, tls://IP, tls://NAME#IP, https://IP/PATH or
-      https://NAME/PATH#IP. With -stealth the client's queries look less
-      like a tunnel's and carry less, and with -record aaaa answers come
-      as IPv6 addresses instead of text; the server needs no setting for
-      either
-  novra-server run -zone ZONE -key FILE [-listen :53] [-protocol novra|dnstt]
-                   [-mode relay|pipe] [-upstream HOST:PORT] [-allow-ports 80,443]
-                   [-allow-private] [-v]
-      serve the tunnel, on UDP and TCP
+                    [-exit relay|socks5] [-name NAME] [-stealth] [-record txt|aaaa]
+      a resolver is an IP address for DNS over UDP, or tcp://IP, tls://IP,
+      tls://NAME#IP, https://IP/PATH or https://NAME/PATH#IP
 `
 
 // errUsage marks errors caused by wrong arguments; they exit with status 2,
@@ -114,6 +129,10 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return link(args, stdout)
 	case "run":
 		return serve(ctx, args, stderr)
+	case "init":
+		return initCmd(args, stdout)
+	case "user":
+		return userCmd(ctx, args, stdout, stderr)
 	case "help", "-h", "--help":
 		_, err := fmt.Fprint(stdout, usage)
 		return err
@@ -200,7 +219,6 @@ func link(args []string, stdout io.Writer) error {
 	zone := fs.String("zone", "", "")
 	keyFile := fs.String("key", "", "")
 	pubHex := fs.String("pubkey", "", "")
-	protocol := fs.String("protocol", server.ProtocolNovra, "")
 	exitType := fs.String("exit", server.ExitRelay, "")
 	name := fs.String("name", "", "")
 	stealth := fs.Bool("stealth", false, "")
@@ -231,7 +249,7 @@ func link(args []string, stdout io.Writer) error {
 	}
 
 	l, err := server.Link(server.LinkOptions{
-		Name: *name, Zone: *zone, PublicKey: pub, Protocol: *protocol,
+		Name: *name, Zone: *zone, PublicKey: pub,
 		Exit: *exitType, Resolvers: resolvers, Stealth: *stealth, Record: *record,
 	})
 	if err != nil {
@@ -258,10 +276,10 @@ func parsePorts(s string) ([]uint16, error) {
 
 func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	fs := newFlags("run")
+	config := fs.String("config", server.DefaultFile, "")
 	zone := fs.String("zone", "", "")
 	keyFile := fs.String("key", "", "")
 	listen := fs.String("listen", ":53", "")
-	protocol := fs.String("protocol", server.ProtocolNovra, "")
 	mode := fs.String("mode", server.ModeRelay, "")
 	upstream := fs.String("upstream", "", "")
 	allowPorts := fs.String("allow-ports", "", "")
@@ -269,6 +287,14 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 	verbose := fs.Bool("v", false, "")
 	if err := parse(fs, args); err != nil {
 		return err
+	}
+	if *zone == "" && *keyFile == "" {
+		return runFile(ctx, *config, *verbose, stderr)
+	}
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	if given["config"] {
+		return fmt.Errorf("%w: -config is not used with -zone and -key, the older way", errUsage)
 	}
 	priv, err := readPrivateKey(*keyFile)
 	if err != nil {
@@ -286,10 +312,46 @@ func serve(ctx context.Context, args []string, stderr io.Writer) error {
 		Zone:       *zone,
 		Listen:     *listen,
 		PrivateKey: priv,
-		Protocol:   *protocol,
 		Mode:       *mode,
 		Upstream:   *upstream,
 		Policy:     server.Policy{AllowPrivate: *allowPrivate, Ports: ports},
 		Logger:     slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level})),
 	})
+}
+
+// runFile serves a configuration file until ctx ends, and reads it again
+// at each SIGHUP.
+func runFile(ctx context.Context, path string, verbose bool, stderr io.Writer) error {
+	f, err := server.ReadFile(path)
+	if err != nil {
+		return err
+	}
+	level := f.LogLevel()
+	if verbose {
+		level = slog.LevelDebug
+	}
+	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
+	s, err := server.Open(path, log)
+	if err != nil {
+		return err
+	}
+	hup := make(chan os.Signal, 1)
+	signal.Notify(hup, syscall.SIGHUP)
+	defer signal.Stop(hup)
+	go func() {
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-hup:
+				if err := s.Reload(); err != nil {
+					log.Error("the configuration could not be read again; the server goes on as it was", "err", err)
+				} else {
+					log.Info("the configuration was read again")
+				}
+			}
+		}
+	}()
+	log.Info("starting", "version", about(), "config", path)
+	return s.Run(ctx)
 }

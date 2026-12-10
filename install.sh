@@ -2,18 +2,19 @@
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # Installs novra-server as a service on a Linux machine that runs systemd,
-# and says what is left to do: the two DNS records, the port to open, and
-# the link for clients.
+# with its configuration file and a first user, and says what is left to
+# do: the ports to open, the DNS records, and the first user's link.
 #
 #   curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh |
 #     sudo sh -s -- -zone t.example.com
 #
-# Run again, it brings the program to the newest release and keeps the key.
-# `sh install.sh -help` says the rest.
+# Run again, it brings the program to the newest release and keeps the key,
+# the configuration and the users. `sh install.sh -help` says the rest.
 #
-# It changes nothing but its own: the program in /usr/local/bin, the key in
-# /etc/novra-server, a system user to run as, and one systemd unit. It opens
-# no port in any firewall and touches no other service's settings.
+# It changes nothing but its own: the program in /usr/local/bin, its files
+# in /etc/novra-server and /var/lib/novra-server, a system user to run as,
+# and one systemd unit. It opens no port in any firewall and touches no
+# other service's settings.
 set -euf
 LC_ALL=C
 export LC_ALL
@@ -22,31 +23,48 @@ REPO=https://github.com/iprodev/NovraServer
 BIN=/usr/local/bin/novra-server
 DIR=/etc/novra-server
 KEY=$DIR/server.key
+CONFIG=$DIR/config.json
+STATE=/var/lib/novra-server
 UNIT=/etc/systemd/system/novra-server.service
 SERVICE=novra-server
 RUNAS=novra-server
 
 usage() {
 	cat << EOF
-usage: install.sh -zone ZONE [options] [-- arguments for the server]
+usage: install.sh [-zone ZONE] [-name NAME] [options] [-- options for init]
        install.sh -uninstall [-purge]
 
 Installs novra-server as a systemd service, or brings an installed one to
-the newest release. The key is made once and kept.
+the newest release. The first time it writes the configuration file,
+$CONFIG, with a way in over TLS on port 443, a way in over DNS
+if a zone is given, and a first user, and prints that user's link. Run
+again, it keeps the key, the configuration and the users.
 
-  -zone ZONE        the tunnel's zone, for example t.example.com
-  -resolver ADDR    a resolver for the link that is printed; may be given
-                    more than once (8.8.8.8 and 1.1.1.1 if not given)
+  -zone ZONE        a way in over DNS, for the zone ZONE (t.example.com)
+  -name NAME        the server's own name (example.com), asked for over TLS;
+                    without it, clients reach TLS by this machine's address
+  -no-tls           no way in over TLS
+  -acme             a certificate from Let's Encrypt for -name, which must
+                    point to this machine; without it the server makes one
+                    of its own, and links carry its key
+  -user NAME        the first user (user1 if not given)
+  -resolver ADDR    a resolver for the DNS way's links; may be given more
+                    than once (8.8.8.8 and 1.1.1.1 if not given)
   -version vX.Y.Z   the release to install (the latest if not given)
   -from URL         where the release's files are, if not on GitHub
   -binary FILE      install this file instead of fetching a release
   -listen ADDR      the address to answer DNS on (port 53; on the machine's
                     own address if a local resolver has the port on loopback)
-  -- ARGUMENTS      more arguments for \`novra-server run\`, for example
+  -tls-listen ADDR  the address to answer TLS on (:443)
+  -- ARGUMENTS      more for \`novra-server init\`, for example
                     -allow-ports 80,443
 
-  -uninstall        remove the service and the program; the key stays
-  -purge            with -uninstall: remove the key and the user as well
+What shapes the configuration is used the first time only; after that,
+change users with \`novra-server user\` and the rest in $CONFIG.
+
+  -uninstall        remove the service and the program; the key, the
+                    configuration and what users used stay
+  -purge            with -uninstall: remove those and the user as well
 
 $REPO
 EOF
@@ -59,9 +77,9 @@ fail() {
 	exit 1
 }
 
-# What goes into the service's command line is kept to what can be read as
-# nothing but plain words: no quotes, no dollar or percent sign, nothing a
-# shell or systemd would expand.
+# What goes onto a command line is kept to what can be read as nothing but
+# plain words: no quotes, no dollar or percent sign, nothing a shell or
+# systemd would expand.
 plain() {
 	case "$2" in
 	*[!]A-Za-z0-9_.,:/#[-]*) fail "$1 may hold only letters, digits and _ . , : / # [ ] -, and this does not: $2" ;;
@@ -84,53 +102,67 @@ uninstall() {
 	systemctl daemon-reload
 	systemctl reset-failed "$SERVICE" > /dev/null 2>&1 || true
 	if [ -z "$1" ]; then
-		say "novra-server is removed. Its key is still in $DIR; -uninstall -purge removes that too."
+		say "novra-server is removed. Its key, its configuration and what its users used are still in $DIR and $STATE; -uninstall -purge removes those too."
 		return
 	fi
-	rm -rf "$DIR"
+	rm -rf "$DIR" "$STATE"
 	# The user is removed if it is the one made here.
 	if [ "$(getent passwd "$RUNAS" | cut -d: -f6)" = /nonexistent ]; then
 		userdel "$RUNAS" > /dev/null 2>&1 || true
 	fi
-	say "novra-server is removed, with its key and its user."
+	say "novra-server is removed, with its key, its configuration and its user."
 }
 
-# The sockets that listen on port 53 (u: UDP, t: TCP), without the server's
+# The sockets that listen on a port (u: UDP, t: TCP), without the server's
 # own: one address a line.
 listening() {
-	ss -H -l"$1"np 'sport = :53' 2> /dev/null | grep -v '"novra-server"' |
-		awk '{ for (i = 1; i <= NF; i++) if ($i ~ /:53$/) { print $i; break } }'
+	ss -H -l"$1"np "sport = :$2" 2> /dev/null | grep -v '"novra-server"' |
+		awk -v port=":$2" '{ for (i = 1; i <= NF; i++) if (substr($i, length($i) - length(port) + 1) == port) { print $i; break } }'
 }
 
 main() {
 	zone=
+	name=
+	tls=yes
+	acme=
+	first=user1
 	version=
 	from=
 	binary=
 	listen=
+	tlslisten=
 	resolvers=
-	through=
 	extra=
 	removing=
 	purging=
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
-		-zone | -version | -from | -binary | -listen | -resolver)
+		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver)
 			[ $# -ge 2 ] || fail "$1 needs a value"
 			case "$1" in
 			-zone) zone=$2 ;;
+			-name) name=$2 ;;
+			-user) first=$2 ;;
 			-version) version=$2 ;;
 			-from) from=${2%/} ;;
 			-binary) binary=$2 ;;
 			-listen) listen=$2 ;;
+			-tls-listen) tlslisten=$2 ;;
 			-resolver)
 				plain "a resolver" "$2"
 				resolvers="$resolvers -resolver $2"
-				through="${through:+$through and }$2"
 				;;
 			esac
 			shift 2
+			;;
+		-no-tls)
+			tls=
+			shift
+			;;
+		-acme)
+			acme=yes
+			shift
 			;;
 		-uninstall)
 			removing=yes
@@ -144,6 +176,9 @@ main() {
 			shift
 			for word in "$@"; do
 				plain "what follows --" "$word"
+				case "$word" in
+				-protocol) fail "-protocol is no more: a Novra server speaks Novra's own protocol alone" ;;
+				esac
 				extra="$extra $word"
 			done
 			break
@@ -156,11 +191,16 @@ main() {
 		esac
 	done
 	plain "the zone" "$zone"
+	plain "the name" "$name"
+	plain "the user" "$first"
 	plain "the address to listen on" "$listen"
+	plain "the address to listen on for TLS" "$tlslisten"
 	plain "the version" "$version"
 	if [ -z "$removing" ]; then
 		[ -z "$purging" ] || fail "-purge goes with -uninstall"
-		[ -n "$zone" ] || fail "say which zone the tunnel has: -zone t.example.com (-help says more)"
+		[ -n "$tls" ] || [ -n "$zone" ] || fail "with -no-tls a server needs a way in over DNS: -zone t.example.com (-help says more)"
+		[ -z "$acme" ] || [ -n "$name" ] || fail "-acme needs -name, the name Let's Encrypt is to check"
+		[ -n "$tls" ] || [ -z "$acme$name$tlslisten" ] || fail "-name, -acme and -tls-listen are for the way in over TLS, which -no-tls leaves out"
 	fi
 
 	[ "$(uname -s)" = Linux ] || fail "this installs on Linux; elsewhere, take the program from $REPO/releases and run it yourself"
@@ -207,62 +247,105 @@ main() {
 	# programs to run.
 	install -m 0755 "$work/novra-server" "$BIN.new"
 	is=$("$BIN.new" version) || fail "the program does not run on this machine"
+	"$BIN.new" help 2> /dev/null | grep -q 'novra-server init' ||
+		fail "this release of novra-server has no configuration file ($is); install a newer one"
 
 	# This machine's address on the network it reaches the world by.
 	address=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
 
-	# Where to answer DNS: port 53 on every address, unless something has
-	# the port on this machine alone, as the resolver of systemd does on
-	# 127.0.0.53; then on the machine's own address, which that leaves free.
-	if [ -z "$listen" ]; then
-		loopback=
-		for at in $( (listening u && listening t) | sort -u); do
-			case "$at" in
-			127.*:53 | \[::1\]*:53) loopback=yes ;;
-			*)
-				say "Port 53 is taken on this machine:" >&2
-				(ss -lunp 'sport = :53' && ss -H -ltnp 'sport = :53') 2> /dev/null | sed 's/^/  /' >&2
-				fail "something already answers DNS here, at $at; stop it, or give the address to answer on with -listen"
-				;;
-			esac
-		done
-		if [ -z "$loopback" ]; then
-			listen=:53
-		elif [ -n "$address" ]; then
-			listen=$address:53
-		else
-			fail "a resolver of this machine has port 53 on loopback, and the machine's own address could not be found; give the address to answer on with -listen"
+	# A server set up before the configuration file: its zone, from its
+	# unit, and its key, which the links given out then hold.
+	before=
+	if [ ! -e "$CONFIG" ] && [ -e "$KEY" ]; then
+		before=yes
+		if [ -z "$zone" ] && [ -e "$UNIT" ]; then
+			zone=$(sed -n 's/^ExecStart=.* -zone \([^ ]*\).*/\1/p' "$UNIT" | head -n 1)
+			plain "the zone of the server set up before" "$zone"
+		fi
+		[ -n "$zone" ] || fail "a key from a server set up before is here, and its zone is not known: give it with -zone"
+	fi
+
+	if [ ! -e "$CONFIG" ]; then
+		# Where to answer DNS: port 53 on every address, unless something
+		# has the port on this machine alone, as the resolver of systemd
+		# does on 127.0.0.53; then on the machine's own address, which
+		# that leaves free.
+		if [ -n "$zone" ] && [ -z "$listen" ]; then
+			loopback=
+			for at in $( (listening u 53 && listening t 53) | sort -u); do
+				case "$at" in
+				127.*:53 | \[::1\]*:53) loopback=yes ;;
+				*)
+					say "Port 53 is taken on this machine:" >&2
+					(ss -lunp 'sport = :53' && ss -H -ltnp 'sport = :53') 2> /dev/null | sed 's/^/  /' >&2
+					fail "something already answers DNS here, at $at; stop it, or give the address to answer on with -listen"
+					;;
+				esac
+			done
+			if [ -z "$loopback" ]; then
+				listen=:53
+			elif [ -n "$address" ]; then
+				listen=$address:53
+			else
+				fail "a resolver of this machine has port 53 on loopback, and the machine's own address could not be found; give the address to answer on with -listen"
+			fi
+		fi
+		# TLS takes port 443 unless something else has it.
+		if [ -n "$tls" ] && [ -z "$tlslisten" ]; then
+			for at in $(listening t 443 | sort -u); do
+				say "Port 443 is taken on this machine:" >&2
+				ss -H -ltnp 'sport = :443' 2> /dev/null | sed 's/^/  /' >&2
+				fail "something already answers on port 443 here, at $at; stop it, give another address with -tls-listen, or leave TLS out with -no-tls"
+			done
+			tlslisten=:443
+		fi
+		if [ -n "$tls" ] && [ -z "$name" ] && [ -z "$address" ]; then
+			fail "this machine's address could not be found, which the TLS way's links need; give the server's name with -name"
 		fi
 	fi
 
-	# The user the server runs as, and the key, which is made once and
-	# never again: every link holds its public half. The server may read
-	# the key and not change it.
+	# The user the server runs as. Its directory: root's, where the server
+	# may write its configuration back when its users are changed, and
+	# read its keys.
 	if ! id "$RUNAS" > /dev/null 2>&1; then
 		useradd --system --user-group --no-create-home --home-dir /nonexistent --shell /usr/sbin/nologin "$RUNAS"
 	fi
-	install -d -m 0750 -o root -g "$RUNAS" "$DIR"
-	if [ ! -e "$KEY" ]; then
-		"$BIN.new" keygen -key "$KEY" > /dev/null
-	fi
-	chown "root:$RUNAS" "$KEY"
-	chmod 0640 "$KEY"
+	install -d -m 0770 -o root -g "$RUNAS" "$DIR"
 
-	# The link, before anything running is touched: making it says whether
-	# the zone and the resolvers are right. A server given a protocol or a
-	# mode of its own needs links to match, which is its operator's to say.
-	link=
-	case " $extra " in
-	*" -protocol "* | *" -mode "*) ;;
-	*)
-		if [ -z "$resolvers" ]; then
-			resolvers=" -resolver 8.8.8.8 -resolver 1.1.1.1"
-			through="8.8.8.8 and 1.1.1.1"
+	# The configuration, the first time: checked whole before anything
+	# running is touched, as init writes nothing it would not run.
+	made=
+	if [ ! -e "$CONFIG" ]; then
+		set -- init -config "$CONFIG" -user "$first"
+		if [ -n "$zone" ]; then
+			[ -n "$resolvers" ] || resolvers=" -resolver 8.8.8.8 -resolver 1.1.1.1"
+			# shellcheck disable=SC2086 # the resolvers are several arguments
+			set -- "$@" -zone "$zone" -dns-listen "$listen" $resolvers
 		fi
-		# shellcheck disable=SC2086 # the resolvers are several arguments
-		link=$("$BIN.new" link -zone "$zone" -key "$KEY" $resolvers) || fail "no link can be made for the zone $zone with these resolvers"
-		;;
-	esac
+		if [ -n "$tls" ]; then
+			set -- "$@" -tls-listen "$tlslisten"
+			[ -z "$name" ] || set -- "$@" -name "$name"
+			[ -z "$address" ] || [ -n "$name" ] || set -- "$@" -address "$address"
+			[ -z "$acme" ] || set -- "$@" -acme
+		fi
+		[ -z "$before" ] || set -- "$@" -keyless
+		# shellcheck disable=SC2086 # what follows -- is several arguments
+		"$BIN.new" "$@" $extra > "$work/init" 2> "$work/init-errors" || {
+			cat "$work/init-errors" >&2
+			fail "the configuration could not be written (what novra-server said is above)"
+		}
+		made=yes
+	elif [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra" ] || [ -z "$tls" ] || [ "$first" != user1 ]; then
+		say "The configuration $CONFIG is kept; what shapes it is used the first time only."
+	fi
+	chown "$RUNAS:$RUNAS" "$CONFIG"
+	chmod 0600 "$CONFIG"
+	for f in "$KEY" "$DIR/tls.crt" "$DIR/tls.key"; do
+		if [ -e "$f" ]; then
+			chown "root:$RUNAS" "$f"
+			chmod 0640 "$f"
+		fi
+	done
 
 	# What is running now, if this is not the first time, is kept until
 	# the new one is seen to run.
@@ -276,7 +359,7 @@ main() {
 	mv -f "$BIN.new" "$BIN"
 	cat > "$UNIT" << EOF
 [Unit]
-Description=Novra server, the DNS tunnel of $zone
+Description=Novra server
 Documentation=$REPO
 After=network-online.target
 Wants=network-online.target
@@ -285,20 +368,26 @@ Wants=network-online.target
 StartLimitIntervalSec=0
 
 [Service]
-ExecStart=$BIN run -zone $zone -key $KEY -listen $listen$extra
+ExecStart=$BIN run -config $CONFIG
+ExecReload=/bin/kill -HUP \$MAINPID
 User=$RUNAS
 Group=$RUNAS
 Restart=always
 RestartSec=2
 LimitNOFILE=65536
 
-# It may take port 53, and nothing else that needs root.
+# It may take ports 53 and 443, and nothing else that needs root.
 AmbientCapabilities=CAP_NET_BIND_SERVICE
 CapabilityBoundingSet=CAP_NET_BIND_SERVICE
 NoNewPrivileges=true
 
-# It reads its key, and the machine's files are not its to change.
+# It writes its configuration back when its users are changed, and what
+# they used to its own directory; the machine's other files are not its
+# to change.
 ProtectSystem=strict
+ReadWritePaths=$DIR
+StateDirectory=novra-server
+StateDirectoryMode=0700
 ProtectHome=true
 PrivateTmp=true
 PrivateDevices=true
@@ -340,13 +429,22 @@ EOF
 		fail "novra-server did not stay up; what it said is above"
 	fi
 
+	# What the configuration says, as it now is.
+	zone=$(sed -n 's/^ *"zone": "\([^"]*\)".*/\1/p' "$CONFIG" | head -n 1)
+	dnsat=$(awk '/"type": "dns"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
+	tlsat=$(awk '/"type": "tls"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
+	grep -q '"type": "tls"' "$CONFIG" && tlsat=${tlsat:-:443}
+	grep -q '"type": "dns"' "$CONFIG" && dnsat=${dnsat:-:53}
+
 	# The zone's name server is a name beside the zone, not inside it.
-	first=${zone%%.*}
-	parent=${zone#*.}
-	case "$parent" in
-	*.*) ns=ns-$first.$parent ;;
-	*) ns= ;;
-	esac
+	ns=
+	if [ -n "$zone" ]; then
+		label=${zone%%.*}
+		parent=${zone#*.}
+		case "$parent" in
+		*.*) ns=ns-$label.$parent ;;
+		esac
+	fi
 	private=
 	case "$address" in
 	10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 169.254.* | \
@@ -358,52 +456,72 @@ EOF
 	if [ -n "$was" ]; then
 		say "It takes the place of: $was"
 	fi
-	say "It runs as the service $SERVICE for the zone $zone, and answers DNS on $listen."
+	say "It runs as the service $SERVICE, from $CONFIG."
+	[ -z "$tlsat" ] || say "It answers TLS on $tlsat."
+	[ -z "$dnsat" ] || say "It answers DNS for the zone $zone on $dnsat."
 	say
 	say "What is left to do:"
 	say
-	say "1. Open port 53, for UDP and for TCP, to this machine: in its own firewall"
+	ports=
+	[ -z "$tlsat" ] || ports="TCP port 443"
+	[ -z "$dnsat" ] || ports="${ports:+$ports, and }port 53 for UDP and for TCP"
+	say "1. Open $ports to this machine: in its own firewall"
 	say "   if it has one, and at the provider if that filters."
 	if command -v ufw > /dev/null 2>&1 && ufw status 2> /dev/null | grep -q '^Status: active'; then
-		say "   This machine's firewall is ufw:  ufw allow 53"
+		say "   This machine's firewall is ufw:"
+		[ -z "$tlsat" ] || say "     ufw allow 443/tcp"
+		[ -z "$dnsat" ] || say "     ufw allow 53"
 	elif systemctl is-active --quiet firewalld 2> /dev/null; then
 		say "   This machine's firewall is firewalld:"
-		say "     firewall-cmd --permanent --add-service=dns && firewall-cmd --reload"
+		[ -z "$tlsat" ] || say "     firewall-cmd --permanent --add-service=https"
+		[ -z "$dnsat" ] || say "     firewall-cmd --permanent --add-service=dns"
+		say "     firewall-cmd --reload"
 	fi
 	say
-	say "2. Where the DNS of the domain is kept, make two records:"
-	say
-	if [ -n "$ns" ]; then
-		record="     %-$((${#ns} + 1))s  %-4s %s\n"
-		# shellcheck disable=SC2059 # the format is made here: its width is the longer name's
-		printf "$record" "$ns." A "${address:-the address of this machine}" "$zone." NS "$ns."
+	step=2
+	if [ -n "$dnsat" ]; then
+		say "$step. Where the DNS of the domain is kept, make two records:"
+		say
+		if [ -n "$ns" ]; then
+			record="     %-$((${#ns} + 1))s  %-4s %s\n"
+			# shellcheck disable=SC2059 # the format is made here: its width is the longer name's
+			printf "$record" "$ns." A "${address:-the address of this machine}" "$zone." NS "$ns."
+		else
+			say "     a name outside $zone, with an A record: ${address:-the address of this machine}"
+			say "     $zone.   NS   that name"
+		fi
+		say
+		if [ -n "$private" ]; then
+			say "   $address is an address of a private network. The A record takes the"
+			say "   address the world reaches this machine by, which the provider shows."
+			say
+		fi
+		step=3
+	fi
+	if [ -n "$made" ]; then
+		say "$step. Give $first this link. They paste it into the app, or scan the"
+		say "   code with it:"
+		say
+		"$BIN" user show "$first" -qr -config "$CONFIG" | sed -n '/^link:$/,$p' | sed 1d | sed 's/^/  /'
+		say
+		if [ -n "$before" ]; then
+			say "   The links given out before the users came keep working: this"
+			say "   server lets clients without a user key in (\"keyless\" in the"
+			say "   configuration). Give people links of their own, and then turn that off."
+			say
+		fi
 	else
-		say "     a name outside $zone, with an A record: ${address:-the address of this machine}"
-		say "     $zone.   NS   that name"
-	fi
-	say
-	if [ -n "$private" ]; then
-		say "   $address is an address of a private network. The A record takes the"
-		say "   address the world reaches this machine by, which the provider shows."
+		say "$step. The users, and what each has used:"
+		"$BIN" user list -config "$CONFIG" | sed 's/^/     /'
+		say
+		say "   A user's link, and its code:  novra-server user show NAME -qr"
 		say
 	fi
-	if [ -n "$link" ]; then
-		say "3. Give people this link. They paste it into the app, or give it to"
-		say "   \`novra connect\`:"
-		say
-		say "     $link"
-		say
-		say "   It sends their queries through $through. People inside a censored"
-		say "   network need the resolvers that answer there; a link with others:"
-		say "     novra-server link -zone $zone -key $KEY -resolver ADDRESS"
-	else
-		say "3. Make the link people connect with, for the protocol and the mode this"
-		say "   server was given (\`novra-server help\` says how):"
-		say "     novra-server link -zone $zone -key $KEY -resolver ADDRESS ..."
-	fi
-	say
-	say "The key is $KEY. Keep a copy of it: the links people"
-	say "have work only with a server that has this key. What the server does:"
+	say "More users:      novra-server user add NAME -quota 50GB -days 30"
+	say "What they used:  novra-server user list"
+	say "The key is $KEY. Keep a copy of it, and of"
+	say "$CONFIG: the links people have work only with a server that"
+	say "has this key. What the server does:"
 	say "  journalctl -u $SERVICE -f"
 }
 

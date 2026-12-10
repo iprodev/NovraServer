@@ -5,9 +5,12 @@
 `novra-server` is the server side of [Novra](https://github.com/iprodev/Novra), which gets people onto
 the open internet from heavily censored networks — even during shutdowns
 when the only thing still leaving the country is DNS through domestic
-resolvers. It runs on a machine outside the censored network, answers DNS
-for a zone of its own, and carries its clients' traffic on from there. It is
-one static program with no configuration file.
+resolvers. It runs on a machine outside the censored network and carries
+its users' traffic on from there. It is reached in more than one way: over
+TLS on port 443, where it looks like an ordinary web site to whoever has no
+key, and over DNS for a zone of its own. It has users, each with a key, a
+quota and an end date, and counts what each moves. It is one static program
+with one configuration file.
 
 Novra is three repositories:
 
@@ -35,22 +38,26 @@ chmod +x novra-server-linux-amd64
 
 ## Setting up a server
 
-The server is a machine outside the censored network, a VPS for example,
-and it needs a domain whose DNS records you can change. On the machine:
+The server is a machine outside the censored network, a VPS for example.
+For the way in over DNS it also needs a domain whose DNS records you can
+change. On the machine:
 
 ```sh
 curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh |
-  sudo sh -s -- -zone t.example.com
+  sudo sh -s -- -zone t.example.com -user ali
 ```
 
 `t.example.com` is the tunnel's zone: a name under your domain that is used
-for nothing else. The installer fetches the newest release and compares it
-with the release's checksums, makes the server's key, and runs
+for nothing else. Without `-zone` the server has the way in over TLS alone.
+The installer fetches the newest release and compares it with the release's
+checksums, writes the configuration file (the server's key, a certificate
+of its own, the way in over TLS on port 443 and over DNS for the zone, the
+management API on the machine's loopback, and the first user), and runs
 `novra-server` as a systemd service that starts with the machine, under a
-user of its own. Then it prints what is left for you to do, with your
-values filled in:
+user of its own. Then it prints what is left for you to do, with your values
+filled in:
 
-1. Open port 53, for UDP and TCP, to the machine.
+1. Open TCP port 443, and port 53 for UDP and TCP, to the machine.
 2. Where the domain's DNS is kept, make two records: an `A` record that
    gives a name to the machine, and an `NS` record that hands the zone to
    that name.
@@ -59,31 +66,45 @@ values filled in:
    ns-t.example.com.   A    203.0.113.5
    t.example.com.      NS   ns-t.example.com.
    ```
-3. Give people the `novra://` link it prints.
+3. Give the first user the `novra://` link it prints, or let them scan the
+   QR code printed under it with the app.
 
 The same command, run again, brings the server to the newest release. The
-key is kept, so the links people have go on working; and if the new program
-does not start, the one that was running is put back.
+key, the configuration and the users are kept, so the links people have go
+on working; and if the new program does not start, the one that was running
+is put back. On a server it set up before the configuration file existed,
+it writes one with the old zone and key and lets clients without a user key
+in, so that the links given out then keep working, and adds a first user.
 
 | Option            | What it does                                                        |
 |-------------------|---------------------------------------------------------------------|
-| `-zone ZONE`      | the tunnel's zone                                                   |
-| `-resolver ADDR`  | a resolver for the link that is printed; may be given more than once (`8.8.8.8` and `1.1.1.1` if not given) |
+| `-zone ZONE`      | a way in over DNS, for the zone ZONE                                |
+| `-name NAME`      | the server's own name, asked for over TLS; without it, clients reach TLS by the machine's address |
+| `-no-tls`         | no way in over TLS                                                  |
+| `-acme`           | a certificate from Let's Encrypt for `-name`, which must point to the machine |
+| `-user NAME`      | the first user (`user1` if not given)                               |
+| `-resolver ADDR`  | a resolver for the DNS way's links; may be given more than once (`8.8.8.8` and `1.1.1.1` if not given) |
 | `-version vX.Y.Z` | the release to install, if not the latest                           |
 | `-from URL`       | where the release's files are, if not on GitHub                     |
 | `-binary FILE`    | install this file instead of fetching a release                     |
 | `-listen ADDR`    | the address to answer DNS on                                        |
-| `-- ARGUMENTS`    | more arguments for `novra-server run`, for example `-- -allow-ports 80,443` |
-| `-uninstall`      | remove the service and the program; the key stays                   |
-| `-uninstall -purge` | remove the key and the user as well                               |
+| `-tls-listen ADDR` | the address to answer TLS on (`:443`)                              |
+| `-- ARGUMENTS`    | more arguments for `novra-server init`, for example `-- -allow-ports 80,443` |
+| `-uninstall`      | remove the service and the program; the key, the configuration and what users used stay |
+| `-uninstall -purge` | remove those and the user as well                                 |
 
-What it puts on the machine is the program in `/usr/local/bin`, the key in
-`/etc/novra-server/server.key`, the user `novra-server` and one systemd
+What shapes the configuration is used the first time only; after that,
+change users with `novra-server user` and the rest in the file.
+
+What it puts on the machine is the program in `/usr/local/bin`, the key,
+the certificate and the configuration in `/etc/novra-server`, what users
+used in `/var/lib/novra-server`, the user `novra-server` and one systemd
 unit. It opens no port in any firewall and changes no other service: where
 the machine's own resolver has port 53 on loopback, as the one of systemd
 does, the server answers on the machine's address and leaves that resolver
-alone, and where another DNS server has the port, the installer says so and
-stops. The service may read its key and not change it, and the rest of the
+alone, and where another server has port 53 or 443, the installer says so
+and stops. The service may read its keys and not change them, may write its
+configuration back when its users are changed, and the rest of the
 machine's files are read-only to it.
 
 The installer is tried in this repository's workflow on Ubuntu 22.04 and
@@ -91,75 +112,128 @@ The installer is tried in this repository's workflow on Ubuntu 22.04 and
 connects with the link it printed. Other systems with systemd should take
 it the same way and have not been tried.
 
+## Users
+
+Every user has a key of their own, which their link carries; the server
+knows them by it, counts what they move on every way in, and cuts them off
+when their quota is used up, their time has run out, or they are turned
+off, telling the app why.
+
+```sh
+novra-server user add ali -quota 50GB -days 30   # prints ali's link
+novra-server user show ali -qr                   # the link again, and its QR code
+novra-server user list                           # what each has used
+novra-server user set ali -days 30 -reset        # 30 more days, the count from nought
+novra-server user set ali -quota 100GB
+novra-server user set ali -off                   # and -on
+novra-server user set ali -new-key               # the old link stops working
+novra-server user del ali
+```
+
+On the server the installer set up, these ask the running server through its
+management API, so a change takes effect at once; where the server is not
+running they change the file. `-config FILE` names another file. Quotas are
+in powers of 1000 (`50GB` is 50,000,000,000 bytes; `50GiB` is in powers of
+1024), and count what goes up and down together. `-expires 2027-01-31`
+gives an end date (the end of that day, UTC) instead of `-days`, and
+`-expires never` takes it away.
+
+## The configuration file
+
+`/etc/novra-server/config.json`, written by `novra-server init` (which the
+installer runs) and read by `novra-server run`:
+
+```json
+{
+  "keyless": false,
+  "exit": { "allow_ports": [80, 443] },
+  "inbounds": [
+    { "type": "tls", "listen": ":443", "address": "203.0.113.5", "name": "example.com" },
+    { "type": "dns", "listen": ":53", "zone": "t.example.com", "resolvers": ["8.8.8.8", "1.1.1.1"] }
+  ],
+  "users": [
+    { "name": "ali", "key": "<64 hex digits>", "quota": "50GB", "expires": "2027-01-31" }
+  ],
+  "api": { "listen": "127.0.0.1:8090", "token": "<random>" }
+}
+```
+
+- `inbounds` are the ways in, in the order links list them. A TLS way has
+  the address clients connect to, the name they ask for, and its
+  certificate: `"self"` (the default: one the server made, `tls.crt` and
+  `tls.key` beside the file, whose key links carry), `"acme"` (Let's
+  Encrypt, for the name), or a file with `certificate_key`. Whoever
+  connects without a user's handshake gets the `decoy`: a web server, as
+  `host:port`, or else a plain page of the server's own. A DNS way has its
+  zone and the resolvers its links name; `record` (`txt` or `aaaa`) and
+  `stealth` shape its links.
+- `keyless` lets in clients without a user key: links made before users
+  existed. Their traffic is counted as `keyless`.
+- `exit` is what is done with each connection (below).
+- `api` is the management API (below); `state` the file where what users
+  used is kept (`/var/lib/novra-server/state.json`); `log` is `debug`,
+  `info` or `warn`; `key_file` the server's key (`server.key` beside the
+  file).
+
+`systemctl reload novra-server` (a `SIGHUP`) makes the server read the file
+again: users, keyless clients and the exit take effect at once, the key, the
+ways in and the API when it is started again.
+
+## The management API
+
+JSON over HTTP on the address in `api`, the machine's loopback unless you
+choose otherwise, with the token as a bearer token
+(`Authorization: Bearer <token>`). It is what `novra-server user` uses, and
+what a panel can be built on.
+
+| Request | What it does |
+|---------|--------------|
+| `GET /api/status` | the server's key, its ways in, its totals |
+| `GET /api/users` | every user, with what each has used |
+| `POST /api/users` | add a user: `{"name", "quota", "days" or "expires", "note"}`; the user comes back with the link |
+| `GET /api/users/NAME` | one user, and the link |
+| `PATCH /api/users/NAME` | change a user: `quota`, `expires`, `add_days`, `disabled`, `note`, `reset`, `new_key` |
+| `DELETE /api/users/NAME` | remove a user |
+| `GET /api/users/NAME/link` | the link |
+| `POST /api/reload` | read the file again |
+
+A failure is `{"error": "…"}`, with 400, 401, 404 or 409.
+
 ## Running it by hand
 
-On a machine without systemd, or to run the server your own way: point the
-zone at the machine with the two records above, open port 53 for UDP and
-TCP, then:
+On a machine without systemd, or to run the server your own way:
 
 ```sh
-novra-server keygen -key server.key
-novra-server run -zone t.example.com -key server.key
+novra-server init -config ./config.json -zone t.example.com -address 203.0.113.5 -user ali -qr
+novra-server run -config ./config.json
 ```
 
-The key file holds the server's private key and is never overwritten;
-`novra-server pubkey -key server.key` prints its public key again.
+`init` never overwrites a configuration, and keeps a `server.key` it finds
+beside it. `novra-server help` prints every command.
 
-## Making links
+**The older way.** A server set up before the configuration file runs with
+flags and serves DNS alone, to links without a user key:
+`novra-server run -zone t.example.com -key server.key`, with links from
+`novra-server link -zone t.example.com -key server.key -resolver 8.8.8.8`
+(`-stealth`, `-record aaaa`, `-exit socks5`, `-name` as before). A resolver
+in a link can be `192.0.2.1` (UDP), `tcp://192.0.2.1`, `tls://192.0.2.1`,
+`tls://dns.example#192.0.2.1`, `https://192.0.2.1/dns-query` or
+`https://dns.example/dns-query#192.0.2.1`; one given by name needs its IP
+address after `#`, since Novra never looks names up through the system.
 
-A client needs a `novra://` link: it holds the zone, the server's public
-key, and the resolvers to send queries through. Make one, listing the resolvers its users should try:
-
-```sh
-novra-server link -zone t.example.com -key server.key -resolver 8.8.8.8 -resolver 1.1.1.1
-```
-
-The installer prints such a link; on a server it set up, the key is
-`/etc/novra-server/server.key`, and making more links is a matter for root.
-People inside a censored network need the resolvers that answer there.
-
-A resolver can be reached in four ways. Mix them freely; the client uses
-whichever answer best:
-
-| Resolver                                  | Reached over                  |
-|-------------------------------------------|-------------------------------|
-| `192.0.2.1`                               | UDP                           |
-| `tcp://192.0.2.1`                         | TCP                           |
-| `tls://192.0.2.1`                         | DNS over TLS                  |
-| `tls://dns.example#192.0.2.1`             | DNS over TLS, by name         |
-| `https://192.0.2.1/dns-query`             | DNS over HTTPS                |
-| `https://dns.example/dns-query#192.0.2.1` | DNS over HTTPS, by name       |
-
-A resolver given by name needs its IP address after `#`: Novra never looks
-names up through the system, where the answer may be forged.
-
-**Looking less like a tunnel.** Add `-stealth` when making the link, and the
-client's queries get names about half as long, in labels of no fixed length.
-Downloads are hardly affected; uploads are several times slower. With
-`-record aaaa`, answers come as IPv6 addresses instead of text records, which
-gets through resolvers that block or throttle TXT, at about half the download
-speed. The server needs no setting for either.
-
-`-name` gives the profile the name people see in their client.
-
-**An existing dnstt server.** Novra speaks dnstt's wire format in both
-directions. A link for a stock dnstt server that forwards to a SOCKS5 proxy
-is made with `-protocol dnstt -exit socks5 -pubkey <its public key>`, and
-`novra-server run -protocol dnstt` serves stock dnstt clients.
+dnstt compatibility is gone: `-protocol` is no more, and Novra speaks to
+Novra servers alone.
 
 ## What the server does with a connection
 
-By default (`-mode relay`) it connects wherever the client asks. Two flags
-narrow that: `-allow-ports 80,443` allows only those ports, and addresses on
-the server's own network (loopback, private and the like) are refused unless
-`-allow-private` is given.
+By default (`"mode": "relay"`) it connects wherever the client asks.
+`"allow_ports": [80, 443]` allows only those ports, and addresses on the
+server's own network (loopback, private and the like) are refused unless
+`"allow_private": true`.
 
-With `-mode pipe -upstream HOST:PORT` every connection goes to one place
-instead, a SOCKS5 proxy for example; links for such a server are made with
-`-exit socks5`.
-
-`-listen` changes the address DNS is answered on (`:53`, on UDP and TCP),
-and `-v` logs more. `novra-server help` prints every command.
+With `"mode": "pipe", "upstream": "HOST:PORT"` every connection goes to one
+place instead, a SOCKS5 proxy for example; the links it gives then use the
+`socks5` exit.
 
 ## Clients
 

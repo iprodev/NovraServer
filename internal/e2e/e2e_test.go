@@ -331,3 +331,78 @@ func TestWithTheRealClient(t *testing.T) {
 	fetch, proxy, _ := b.connect(novra, link, d)
 	d.carries(t, fetch, proxy)
 }
+
+// linkIn returns the link a user command printed.
+func linkIn(t *testing.T, out string) string {
+	t.Helper()
+	lines := strings.Split(out, "\n")
+	for i, l := range lines {
+		if l == "link:" && i+1 < len(lines) && strings.HasPrefix(lines[i+1], "novra://") {
+			return lines[i+1]
+		}
+	}
+	t.Fatalf("no link in\n%s", out)
+	return ""
+}
+
+// A server as it is set up now: init writes its file with a way in over
+// TLS and one over DNS and a first user, run serves it, and the real client
+// connects with the user's link, over TLS first. The user commands then go
+// through the running server's API: what the user used shows, and a user
+// turned off is turned away with the reason.
+func TestUsersWithTheRealClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds two programs and runs them")
+	}
+	b := newBench(t)
+	server, novra := b.programs()
+	d := newDestinations(t)
+
+	config := filepath.Join(b.dir, "etc", "config.json")
+	tlsAddr := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	dns := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	api := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	out := b.must("init", b.command(server, "init", "-config", config,
+		"-name", "novra.test", "-address", tlsAddr, "-tls-listen", tlsAddr,
+		"-zone", "t.example", "-dns-listen", dns, "-resolver", dns,
+		"-api", api, "-state", filepath.Join(b.dir, "state.json"),
+		"-allow-private", "-allow-ports", d.ports(), "-user", "hemn"))
+	link := linkIn(t, out)
+	b.start("novra-server", exec.Command(server, "run", "-config", config))
+
+	fetch, proxy, stop := b.connect(novra, link, d)
+	d.carries(t, fetch, proxy)
+	stop()
+
+	list := b.must("user list", b.command(server, "user", "list", "-config", config))
+	t.Logf("user list:\n%s", list)
+	if !strings.Contains(list, "hemn") || strings.Contains(list, "hemn  0 B") {
+		t.Errorf("what hemn used does not show:\n%s", list)
+	}
+
+	// A user added through the running server, then turned off: the
+	// client is told why, and does not keep trying.
+	out = b.must("user add", b.command(server, "user", "add", "ali", "-quota", "1GB", "-config", config))
+	aliLink := linkIn(t, out)
+	b.must("user set", b.command(server, "user", "set", "ali", "-off", "-config", config))
+	store, err := os.MkdirTemp(b.dir, "store")
+	if err != nil {
+		t.Fatal(err)
+	}
+	id := b.must("profile add", b.command(novra, "profile", "add", "-dir", store, aliLink))
+	b.must("settings", b.command(novra, "settings", "set", "-dir", store, "socks5.listen", "127.0.0.1:"+strconv.Itoa(freePort(t))))
+	cmd := b.command(novra, "connect", "-dir", store, id)
+	done := make(chan struct{})
+	var said []byte
+	go func() { said, _ = cmd.CombinedOutput(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(60 * time.Second):
+		cmd.Process.Kill()
+		<-done
+		t.Fatalf("a user turned off was still trying after a minute:\n%s", said)
+	}
+	if !strings.Contains(string(said), "turned off") {
+		t.Errorf("a user turned off was not told so:\n%s", said)
+	}
+}

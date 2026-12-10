@@ -50,7 +50,7 @@ func TestKeygenPubkeyLink(t *testing.T) {
 	// Each thing asked for makes another link.
 	seen := map[string]string{plain: "nothing more"}
 	for _, more := range [][]string{
-		{"-stealth"}, {"-record", "AAAA"}, {"-protocol", "dnstt"}, {"-exit", "socks5"}, {"-name", "Mine"},
+		{"-stealth"}, {"-record", "AAAA"}, {"-exit", "socks5"}, {"-name", "Mine"},
 		{"-resolver", "tcp://9.9.9.9"}, {"-resolver", "tls://dns.example#9.9.9.9"}, {"-resolver", "https://1.1.1.1"},
 	} {
 		args := append([]string{"link", "-zone", "t.example.com", "-key", key, "-resolver", "8.8.8.8"}, more...)
@@ -92,6 +92,12 @@ func TestUsageAndValidation(t *testing.T) {
 		{[]string{"run", "-zone", "bad..zone", "-key", key}, 1},
 		{[]string{"run", "-zone", "t.example.com", "-key", key, "-mode", "pipe"}, 1}, // no upstream
 		{[]string{"run", "-zone", "t.example.com", "-key", key, "-allow-ports", "x"}, 2},
+		{[]string{"run", "-zone", "t.example.com", "-key", key, "-config", "x.json"}, 2},
+		{[]string{"link", "-zone", "t.example.com", "-key", key, "-resolver", "8.8.8.8", "-protocol", "dnstt"}, 2},
+		{[]string{"run", "-config", filepath.Join(t.TempDir(), "none.json")}, 1},
+		{[]string{"init"}, 2},
+		{[]string{"user"}, 2},
+		{[]string{"user", "frobnicate"}, 2},
 		{[]string{"version"}, 0},
 		{[]string{"help"}, 0},
 	}
@@ -107,5 +113,83 @@ func TestVersion(t *testing.T) {
 	status, out, _ := execute("version")
 	if status != 0 || !strings.HasPrefix(out, "novra-server "+version+" (commit ") || !strings.Contains(out, ", core ") {
 		t.Errorf("version: %d %q", status, out)
+	}
+}
+
+// linkIn returns the link a user command printed.
+func linkIn(t *testing.T, out string) string {
+	t.Helper()
+	lines := strings.Split(out, "\n")
+	for i, l := range lines {
+		if l == "link:" && i+1 < len(lines) && strings.HasPrefix(lines[i+1], "novra://") {
+			return lines[i+1]
+		}
+	}
+	t.Fatalf("no link in\n%s", out)
+	return ""
+}
+
+// A configuration made by init, and its users changed in the file where
+// no server runs.
+func TestInitAndUsersInTheFile(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "etc", "config.json")
+	state := filepath.Join(dir, "state.json")
+	status, out, stderr := execute("init", "-config", config, "-zone", "t.example.com", "-name", "example.com",
+		"-address", "203.0.113.7", "-user", "hemn", "-state", state, "-api", "127.0.0.1:1", "-qr")
+	if status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	link := linkIn(t, out)
+	if !strings.Contains(out, "▀") {
+		t.Error("init -qr printed no QR code")
+	}
+	for _, f := range []string{"config.json", "server.key", "tls.crt", "tls.key"} {
+		info, err := os.Stat(filepath.Join(dir, "etc", f))
+		if err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v %v", f, err, info.Mode())
+		}
+	}
+	if status, _, stderr := execute("init", "-config", config, "-zone", "t.example.com"); status != 1 || !strings.Contains(stderr, "does not overwrite") {
+		t.Errorf("init again: %d %s", status, stderr)
+	}
+
+	// The API named has no server behind it: the file is changed.
+	status, out, stderr = execute("user", "add", "ali", "-quota", "50GB", "-days", "30", "-config", config)
+	if status != 0 || !strings.Contains(out, "added ali") || !strings.Contains(out, "50.00 GB left") {
+		t.Fatalf("user add: %d %s %s", status, out, stderr)
+	}
+	aliLink := linkIn(t, out)
+	if aliLink == link {
+		t.Error("two users have one link")
+	}
+	if status, out, _ := execute("user", "show", "hemn", "-config", config); status != 0 || linkIn(t, out) != link {
+		t.Errorf("show hemn: %d\n%s", status, out)
+	}
+	status, out, _ = execute("user", "list", "-config", config)
+	if status != 0 || !strings.Contains(out, "hemn") || !strings.Contains(out, "50.00 GB") {
+		t.Errorf("list: %d\n%s", status, out)
+	}
+	if status, out, _ := execute("user", "set", "ali", "-off", "-config", config); status != 0 || !strings.Contains(out, "(disabled)") {
+		t.Errorf("set -off: %d\n%s", status, out)
+	}
+	status, out, _ = execute("user", "set", "ali", "-new-key", "-expires", "never", "-on", "-config", config)
+	if status != 0 || !strings.Contains(out, "(active)") || !strings.Contains(out, "ends:     never") || linkIn(t, out) == aliLink {
+		t.Errorf("set -new-key -expires never -on: %d\n%s", status, out)
+	}
+	if status, _, stderr := execute("user", "set", "ali", "-config", config); status != 2 || !strings.Contains(stderr, "nothing to change") {
+		t.Errorf("set with nothing: %d %s", status, stderr)
+	}
+	if status, _, stderr := execute("user", "add", "bo", "-days", "3", "-expires", "2027-01-01", "-config", config); status != 2 {
+		t.Errorf("add with -days and -expires: %d %s", status, stderr)
+	}
+	if status, _, stderr := execute("user", "add", "ali", "-config", config); status != 1 || !strings.Contains(stderr, "already") {
+		t.Errorf("add ali again: %d %s", status, stderr)
+	}
+	if status, _, _ := execute("user", "del", "ali", "-config", config); status != 0 {
+		t.Errorf("del: %d", status)
+	}
+	if status, _, stderr := execute("user", "show", "ali", "-config", config); status != 1 || !strings.Contains(stderr, "no user") {
+		t.Errorf("show a removed user: %d %s", status, stderr)
 	}
 }
