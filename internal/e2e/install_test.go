@@ -467,9 +467,6 @@ func TestInstaller(t *testing.T) {
 	if !regexp.MustCompile(`(?m)^hemn\s+\d+(\.\d+)? kB`).MatchString(list) || !strings.Contains(list, "10.00 GB") {
 		t.Errorf("the list does not show what hemn used, or ali's quota:\n%s", list)
 	}
-	if state := sh("cat " + installedState + "/state.json"); state != "" && !strings.Contains(state, "users") {
-		t.Errorf("the state file: %s", state)
-	}
 
 	// A second run brings a new program in, and keeps the key, the
 	// configuration and the users: the links people have go on working.
@@ -486,6 +483,10 @@ func TestInstaller(t *testing.T) {
 	second := running()
 	if second == first {
 		t.Error("a second run left the old process running")
+	}
+	// The server that stopped wrote what users used, where it may.
+	if state, err := os.ReadFile(installedState + "/state.json"); err != nil || !strings.Contains(string(state), `"hemn"`) {
+		t.Errorf("the state file: %s %v", state, err)
 	}
 	connects(link)
 
