@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: AGPL-3.0-or-later
 
-// Command novra-server runs a Novra server: its ways in (TLS and DNS), its
+// Command novra-server runs a Novra server: its ways in (TLS, reality, CDN,
+// QUIC and DNS), its
 // users, and the links it hands out. The protocol itself, both ends of it,
 // is in the core (github.com/iprodev/novracore); this is the program a
 // server's operator runs: its command line, around the server's
@@ -56,12 +57,22 @@ func about() string {
 const usage = `usage:
   novra-server version
   novra-server init [-config FILE] [-zone ZONE] [-resolver ADDR...] [-name NAME]
-                    [-address ADDR] [-acme] [-decoy HOST:PORT] [-user NAME]
-                    [-keyless] [-key FILE] [-api ADDR|off] [-qr]
+                    [-address ADDR] [-no-tls] [-acme] [-decoy HOST:PORT]
+                    [-reality-target HOST[:PORT] [-reality-name NAME...] [-reality-listen ADDR]]
+                    [-cdn-host NAME [-cdn-path PATH] [-cdn-listen ADDR] [-cdn-address HOST:PORT] [-cdn-tls]]
+                    [-quic [-quic-listen ADDR] [-quic-ports FIRST-LAST] [-quic-obfs]]
+                    [-user NAME] [-keyless] [-key FILE] [-api ADDR|off] [-qr]
       write a first configuration: the server's key, a certificate of its
-      own, a way in over DNS for -zone and over TLS for -name or -address,
-      the management API on the loopback, and a first user, whose link it
-      prints; it never overwrites a configuration
+      own, the management API on the loopback, a first user, whose link it
+      prints, and the ways in asked for: over DNS for -zone; over TLS for
+      -name or -address (not with -no-tls); reality, in front of the real
+      site -reality-target (on :8443 when TLS has 443, else on 443);
+      through a CDN for the name -cdn-host, which the CDN serves the server
+      under (plain HTTP on :80, as Cloudflare's flexible mode sends it,
+      unless -cdn-tls; the WebSocket's path is made at random); QUIC on UDP
+      443, also on the ports -quic-ports, its packets scrambled with a
+      password made at random with -quic-obfs.
+      It never overwrites a configuration
   novra-server run [-config FILE] [-v]
       serve what the configuration says (/etc/novra-server/config.json
       unless -config names another); SIGHUP reads it again

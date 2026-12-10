@@ -56,6 +56,18 @@ again, it keeps the key, the configuration and the users.
   -listen ADDR      the address to answer DNS on (port 53; on the machine's
                     own address if a local resolver has the port on loopback)
   -tls-listen ADDR  the address to answer TLS on (:443)
+  -reality SITE     a way in that looks like the real site SITE
+                    (www.example.org, on port 443 if none is given): whoever
+                    is not a client meets that site; on port 443, or 8443
+                    when TLS has 443
+  -cdn NAME         a way in through Cloudflare (or another CDN) for NAME, a
+                    name of a domain kept there, proxied, pointing to this
+                    machine; the server answers the CDN on port 80
+  -quic             a way in over QUIC, on UDP port 443
+  -quic-ports A-B   the QUIC way on the UDP ports A to B as well, which
+                    clients move between
+  -quic-obfs        the QUIC way's packets scrambled with a password, so
+                    that they do not look like QUIC
   -- ARGUMENTS      more for \`novra-server init\`, for example
                     -allow-ports 80,443
 
@@ -131,6 +143,11 @@ main() {
 	binary=
 	listen=
 	tlslisten=
+	reality=
+	cdn=
+	quic=
+	quicports=
+	quicobfs=
 	resolvers=
 	extra=
 	removing=
@@ -138,7 +155,7 @@ main() {
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
-		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver)
+		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver | -reality | -cdn | -quic-ports)
 			[ $# -ge 2 ] || fail "$1 needs a value"
 			case "$1" in
 			-zone) zone=$2 ;;
@@ -149,6 +166,12 @@ main() {
 			-binary) binary=$2 ;;
 			-listen) listen=$2 ;;
 			-tls-listen) tlslisten=$2 ;;
+			-reality) reality=$2 ;;
+			-cdn) cdn=$2 ;;
+			-quic-ports)
+				quic=yes
+				quicports=$2
+				;;
 			-resolver)
 				plain "a resolver" "$2"
 				resolvers="$resolvers -resolver $2"
@@ -162,6 +185,15 @@ main() {
 			;;
 		-acme)
 			acme=yes
+			shift
+			;;
+		-quic)
+			quic=yes
+			shift
+			;;
+		-quic-obfs)
+			quic=yes
+			quicobfs=yes
 			shift
 			;;
 		-uninstall)
@@ -196,9 +228,24 @@ main() {
 	plain "the address to listen on" "$listen"
 	plain "the address to listen on for TLS" "$tlslisten"
 	plain "the version" "$version"
+	plain "the real site" "$reality"
+	plain "the CDN's name" "$cdn"
+	plain "the QUIC ports" "$quicports"
+	case $quicports in
+		'' | [0-9]*-[0-9]*) ;;
+		*) fail "-quic-ports needs a range of ports, such as 20000-20100" ;;
+	esac
+	case $quicports in
+		*[!0-9-]* | *-*-*) fail "-quic-ports needs a range of ports, such as 20000-20100" ;;
+	esac
+	# The real site on its port for HTTPS, if none is given.
+	case $reality in
+		'' | *:*) ;;
+		*) reality=$reality:443 ;;
+	esac
 	if [ -z "$removing" ]; then
 		[ -z "$purging" ] || fail "-purge goes with -uninstall"
-		[ -n "$tls" ] || [ -n "$zone" ] || fail "with -no-tls a server needs a way in over DNS: -zone t.example.com (-help says more)"
+		[ -n "$tls$zone$reality$cdn$quic" ] || fail "with -no-tls a server needs another way in: -zone, -reality, -cdn or -quic (-help says more)"
 		[ -z "$acme" ] || [ -n "$name" ] || fail "-acme needs -name, the name Let's Encrypt is to check"
 		[ -n "$tls" ] || [ -z "$acme$name$tlslisten" ] || fail "-name, -acme and -tls-listen are for the way in over TLS, which -no-tls leaves out"
 	fi
@@ -299,8 +346,31 @@ main() {
 			done
 			tlslisten=:443
 		fi
-		if [ -n "$tls" ] && [ -z "$name" ] && [ -z "$address" ]; then
-			fail "this machine's address could not be found, which the TLS way's links need; give the server's name with -name"
+		if [ -n "$tls$reality$quic" ] && [ -z "$name" ] && [ -z "$address" ]; then
+			fail "this machine's address could not be found, which the links need; give the server's name with -name"
+		fi
+		# Reality takes 443 unless TLS has it, and then 8443.
+		realitylisten=
+		if [ -n "$reality" ]; then
+			realitylisten=:443
+			if [ -n "$tls" ]; then
+				case "$tlslisten" in
+				*:443) realitylisten=:8443 ;;
+				esac
+			fi
+			for at in $(listening t "${realitylisten#:}" | sort -u); do
+				fail "something already answers on port ${realitylisten#:} here, at $at, which reality would take; give another with -- -reality-listen ADDR"
+			done
+		fi
+		if [ -n "$cdn" ]; then
+			for at in $(listening t 80 | sort -u); do
+				fail "something already answers on port 80 here, at $at, which the CDN's way would take; give another with -- -cdn-listen ADDR"
+			done
+		fi
+		if [ -n "$quic" ]; then
+			for at in $(listening u 443 | sort -u); do
+				fail "something already answers on UDP port 443 here, at $at, which QUIC would take; give another with -- -quic-listen ADDR"
+			done
 		fi
 	fi
 
@@ -327,6 +397,17 @@ main() {
 			[ -z "$name" ] || set -- "$@" -name "$name"
 			[ -z "$address" ] || [ -n "$name" ] || set -- "$@" -address "$address"
 			[ -z "$acme" ] || set -- "$@" -acme
+		else
+			set -- "$@" -no-tls
+			[ -z "$name" ] || set -- "$@" -name "$name"
+			[ -z "$address" ] || [ -n "$name" ] || set -- "$@" -address "$address"
+		fi
+		[ -z "$reality" ] || set -- "$@" -reality-target "$reality" -reality-listen "$realitylisten"
+		[ -z "$cdn" ] || set -- "$@" -cdn-host "$cdn" -cdn-listen :80
+		if [ -n "$quic" ]; then
+			set -- "$@" -quic -quic-listen :443
+			[ -z "$quicports" ] || set -- "$@" -quic-ports "$quicports"
+			[ -z "$quicobfs" ] || set -- "$@" -quic-obfs
 		fi
 		[ -z "$before" ] || set -- "$@" -keyless
 		# shellcheck disable=SC2086 # what follows -- is several arguments
@@ -335,7 +416,7 @@ main() {
 			fail "the configuration could not be written (what novra-server said is above)"
 		}
 		made=yes
-	elif [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra" ] || [ -z "$tls" ] || [ "$first" != user1 ]; then
+	elif [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra$reality$cdn$quic" ] || [ -z "$tls" ] || [ "$first" != user1 ]; then
 		say "The configuration $CONFIG is kept; what shapes it is used the first time only."
 	fi
 	chown "$RUNAS:$RUNAS" "$CONFIG"
@@ -435,6 +516,14 @@ EOF
 	tlsat=$(awk '/"type": "tls"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
 	grep -q '"type": "tls"' "$CONFIG" && tlsat=${tlsat:-:443}
 	grep -q '"type": "dns"' "$CONFIG" && dnsat=${dnsat:-:53}
+	realityat=$(awk '/"type": "reality"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
+	cdnat=$(awk '/"type": "cdn"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
+	quicat=$(awk '/"type": "quic"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
+	quichop=$(sed -n 's/^ *"ports": "\([^"]*\)".*/\1/p' "$CONFIG" | head -n 1)
+	cdnhost=$(sed -n 's/^ *"host": "\([^"]*\)".*/\1/p' "$CONFIG" | head -n 1)
+	grep -q '"type": "reality"' "$CONFIG" && realityat=${realityat:-:443}
+	grep -q '"type": "cdn"' "$CONFIG" && cdnat=${cdnat:-:80}
+	grep -q '"type": "quic"' "$CONFIG" && quicat=${quicat:-:443}
 
 	# The zone's name server is a name beside the zone, not inside it.
 	ns=
@@ -458,22 +547,36 @@ EOF
 	fi
 	say "It runs as the service $SERVICE, from $CONFIG."
 	[ -z "$tlsat" ] || say "It answers TLS on $tlsat."
+	[ -z "$realityat" ] || say "It answers reality on $realityat."
+	[ -z "$cdnat" ] || say "It answers the CDN for $cdnhost on $cdnat."
+	[ -z "$quicat" ] || say "It answers QUIC on UDP $quicat${quichop:+ and on UDP $quichop}."
 	[ -z "$dnsat" ] || say "It answers DNS for the zone $zone on $dnsat."
 	say
 	say "What is left to do:"
 	say
 	ports=
-	[ -z "$tlsat" ] || ports="TCP port 443"
+	[ -z "$tlsat" ] || ports="TCP port ${tlsat##*:}"
+	[ -z "$realityat" ] || ports="${ports:+$ports, }TCP port ${realityat##*:}"
+	[ -z "$cdnat" ] || ports="${ports:+$ports, }TCP port ${cdnat##*:}"
+	[ -z "$quicat" ] || ports="${ports:+$ports, }UDP port ${quicat##*:}${quichop:+ and UDP ports $quichop}"
 	[ -z "$dnsat" ] || ports="${ports:+$ports, and }port 53 for UDP and for TCP"
 	say "1. Open $ports to this machine: in its own firewall"
 	say "   if it has one, and at the provider if that filters."
 	if command -v ufw > /dev/null 2>&1 && ufw status 2> /dev/null | grep -q '^Status: active'; then
 		say "   This machine's firewall is ufw:"
-		[ -z "$tlsat" ] || say "     ufw allow 443/tcp"
+		[ -z "$tlsat" ] || say "     ufw allow ${tlsat##*:}/tcp"
+		[ -z "$realityat" ] || say "     ufw allow ${realityat##*:}/tcp"
+		[ -z "$cdnat" ] || say "     ufw allow ${cdnat##*:}/tcp"
+		[ -z "$quicat" ] || say "     ufw allow ${quicat##*:}/udp"
+		[ -z "$quichop" ] || say "     ufw allow $(printf %s "$quichop" | tr - :)/udp"
 		[ -z "$dnsat" ] || say "     ufw allow 53"
 	elif systemctl is-active --quiet firewalld 2> /dev/null; then
 		say "   This machine's firewall is firewalld:"
-		[ -z "$tlsat" ] || say "     firewall-cmd --permanent --add-service=https"
+		[ -z "$tlsat" ] || say "     firewall-cmd --permanent --add-port=${tlsat##*:}/tcp"
+		[ -z "$realityat" ] || say "     firewall-cmd --permanent --add-port=${realityat##*:}/tcp"
+		[ -z "$cdnat" ] || say "     firewall-cmd --permanent --add-port=${cdnat##*:}/tcp"
+		[ -z "$quicat" ] || say "     firewall-cmd --permanent --add-port=${quicat##*:}/udp"
+		[ -z "$quichop" ] || say "     firewall-cmd --permanent --add-port=$quichop/udp"
 		[ -z "$dnsat" ] || say "     firewall-cmd --permanent --add-service=dns"
 		say "     firewall-cmd --reload"
 	fi
@@ -497,6 +600,14 @@ EOF
 			say
 		fi
 		step=3
+	fi
+	if [ -n "$cdnat" ]; then
+		say "$step. At Cloudflare, where the domain of $cdnhost is kept: an A record"
+		say "   for $cdnhost with ${address:-the address of this machine}, proxied (the orange"
+		say "   cloud); under SSL/TLS, the mode Flexible (Cloudflare then speaks plain"
+		say "   HTTP to port 80 here); under Network, WebSockets on."
+		say
+		step=$((step + 1))
 	fi
 	if [ -n "$made" ]; then
 		say "$step. Give $first this link. They paste it into the app, or scan the"

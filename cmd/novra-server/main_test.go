@@ -9,6 +9,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/iprodev/novracore/server"
 )
 
 func execute(args ...string) (int, string, string) {
@@ -191,5 +193,71 @@ func TestInitAndUsersInTheFile(t *testing.T) {
 	}
 	if status, _, stderr := execute("user", "show", "ali", "-config", config); status != 1 || !strings.Contains(stderr, "no user") {
 		t.Errorf("show a removed user: %d %s", status, stderr)
+	}
+}
+
+// init makes the ways of phase 2 too: reality beside TLS on another port,
+// a CDN's way with a path of its own, QUIC with ports and a password.
+func TestInitEveryWay(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.json")
+	status, out, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-user", "hemn", "-api", "off",
+		"-reality-target", "www.example.org", "-cdn-host", "cdn.example.com", "-quic", "-quic-ports", "20000-20010", "-quic-obfs")
+	if status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	f, err := server.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var types []string
+	for _, in := range f.Inbounds {
+		types = append(types, in.Type)
+	}
+	if strings.Join(types, " ") != "tls reality cdn quic" {
+		t.Fatalf("the ways: %v", types)
+	}
+	r, c, q := f.Inbounds[1], f.Inbounds[2], f.Inbounds[3]
+	if r.Listen != ":8443" || r.Address != "203.0.113.7:8443" || r.Target != "www.example.org:443" {
+		t.Errorf("reality: %+v", r)
+	}
+	if c.Host != "cdn.example.com" || len(c.Path) != 17 || c.Certificate != "" {
+		t.Errorf("cdn: %+v", c)
+	}
+	if q.Address != "203.0.113.7:443" || q.Ports != "20000-20010" || len(q.Obfs) != 32 {
+		t.Errorf("quic: %+v", q)
+	}
+	linkIn(t, out)
+	key, err := server.ReadKey(filepath.Join(dir, "server.key"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	pub, _ := server.PublicKey(key)
+	u, _ := f.User("hemn")
+	p, err := server.UserProfile(f, pub, nil, &u)
+	if err != nil || len(p.Chains) != 4 || p.Chains[1].Stages() != "relay > reality > direct" || p.Chains[3].Stages() != "relay > quic > direct" {
+		t.Errorf("the link's ways: %v, %v", p.Chains, err)
+	}
+
+	// Reality alone takes port 443.
+	alone := filepath.Join(t.TempDir(), "config.json")
+	if status, _, stderr := execute("init", "-config", alone, "-address", "203.0.113.7", "-no-tls", "-api", "off",
+		"-reality-target", "www.example.org:443"); status != 0 {
+		t.Fatalf("init reality alone: %d %s", status, stderr)
+	}
+	f, _ = server.ReadFile(alone)
+	if len(f.Inbounds) != 1 || f.Inbounds[0].Listen != ":443" {
+		t.Errorf("reality alone: %+v", f.Inbounds)
+	}
+	for name, args := range map[string][]string{
+		"no way":            {"-no-tls", "-address", "203.0.113.7"},
+		"quic, nowhere":     {"-quic"},
+		"reality, IP site":  {"-address", "203.0.113.7", "-reality-target", "192.0.2.1:443"},
+		"cdn, no host name": {"-cdn-host", "192.0.2.1"},
+	} {
+		path := filepath.Join(t.TempDir(), "config.json")
+		if status, _, _ := execute(append([]string{"init", "-config", path, "-api", "off"}, args...)...); status == 0 {
+			t.Errorf("%s: init took it", name)
+		}
 	}
 }

@@ -82,6 +82,11 @@ in, so that the links given out then keep working, and adds a first user.
 | `-name NAME`      | the server's own name, asked for over TLS; without it, clients reach TLS by the machine's address |
 | `-no-tls`         | no way in over TLS                                                  |
 | `-acme`           | a certificate from Let's Encrypt for `-name`, which must point to the machine |
+| `-reality SITE`   | a way in that shows everyone but the server's clients the real site SITE (`www.example.org:443`), on TCP port 443, or 8443 when TLS has 443 |
+| `-cdn NAME`       | a way in through Cloudflare (or another CDN) for NAME, a name of yours the CDN serves, on TCP port 80 |
+| `-quic`           | a way in over QUIC, on UDP port 443                                 |
+| `-quic-ports A-B` | the QUIC way on UDP ports A to B as well, which the client hops between |
+| `-quic-obfs`      | the QUIC way's packets scrambled with a password the link carries   |
 | `-user NAME`      | the first user (`user1` if not given)                               |
 | `-resolver ADDR`  | a resolver for the DNS way's links; may be given more than once (`8.8.8.8` and `1.1.1.1` if not given) |
 | `-version vX.Y.Z` | the release to install, if not the latest                           |
@@ -95,6 +100,25 @@ in, so that the links given out then keep working, and adds a first user.
 
 What shapes the configuration is used the first time only; after that,
 change users with `novra-server user` and the rest in the file.
+
+The other ways in are for networks that block what the first two look like.
+With `-reality`, someone who connects without the key, a censor that probes
+for example, gets the real site, its certificate and its pages, passed on
+from the site itself; pick a large site that is reachable from the censored
+network and served over TLS 1.3. With `-cdn`, the clients connect to the
+CDN, which carries WebSockets to the machine: at Cloudflare, an `A` record
+for NAME with the machine's address, proxied, SSL/TLS set to Flexible and
+WebSockets on, as the installer says. With `-quic`, open the UDP ports too.
+For example:
+
+```sh
+curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh |
+  sudo sh -s -- -zone t.example.com -reality www.example.org:443 \
+    -quic -quic-ports 20000-20100 -quic-obfs -cdn cdn.example.com
+```
+
+Every way a server has goes into its links, and the app tries them in their
+order.
 
 What it puts on the machine is the program in `/usr/local/bin`, the key,
 the certificate and the configuration in `/etc/novra-server`, what users

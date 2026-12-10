@@ -4,9 +4,14 @@ package e2e
 
 import (
 	"bytes"
+	"compress/flate"
 	"crypto/sha256"
+	"crypto/tls"
+	"encoding/base64"
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -20,6 +25,7 @@ import (
 	"strings"
 	"syscall"
 	"testing"
+	"time"
 )
 
 // What the installer makes, and where.
@@ -74,7 +80,11 @@ func TestInstallerSaysWhatIsWrong(t *testing.T) {
 			args []string
 			says string
 		}{
-			{[]string{"-no-tls"}, "with -no-tls a server needs a way in over DNS"},
+			{[]string{"-no-tls"}, "with -no-tls a server needs another way in: -zone, -reality, -cdn or -quic"},
+			{[]string{"-quic-ports", "20000"}, "-quic-ports needs a range of ports"},
+			{[]string{"-quic-ports", "20000-20100-20200"}, "-quic-ports needs a range of ports"},
+			{[]string{"-reality", "www.example.org:443 reboot"}, "the real site may hold only"},
+			{[]string{"-cdn", "$(reboot)"}, "the CDN's name may hold only"},
 			{[]string{"-zone"}, "-zone needs a value"},
 			{[]string{"-acme"}, "-acme needs -name"},
 			{[]string{"-no-tls", "-zone", "t.example.com", "-name", "example.com"}, "which -no-tls leaves out"},
@@ -248,7 +258,7 @@ func TestInstaller(t *testing.T) {
 			t.Logf("the unit:\n%s", sh("cat "+installedUnit))
 			t.Logf("the configuration:\n%s", sh("cat "+installedConfig))
 			t.Logf("the service:\n%s", sh("systemctl status --no-pager -l "+installedService+"; journalctl --no-pager -n 60 -u "+installedService))
-			t.Logf("ports:\n%s", sh("ss -lunp 'sport = :53'; ss -ltnp 'sport = :53'; ss -ltnp 'sport = :443'"))
+			t.Logf("ports:\n%s", sh("ss -lunp 'sport = :53'; ss -ltnp 'sport = :53'; ss -ltnp 'sport = :443'; ss -lunp 'sport = :443'; ss -ltnp 'sport = :80'; ss -ltnp 'sport = :8443'"))
 		}
 		out, complaints, err := install("-uninstall", "-purge")
 		t.Logf("in the end: %s%s (%v)", out, complaints, err)
@@ -643,6 +653,69 @@ func TestInstaller(t *testing.T) {
 	connects(oldLink)
 	connects(linkOf(out))
 
+	// The other ways in, on a machine set up anew: reality, which shows
+	// whoever is not the server's client the real site; QUIC on UDP port
+	// 443 and on a range of ports, its packets scrambled; and the way
+	// through a CDN, whose CDN is not here, so that it is seen to answer
+	// on port 80 and no more. The link holds each, and the client connects
+	// over reality and over QUIC alone.
+	t.Log("— reality, QUIC and a CDN")
+	if _, complaints, err := install("-uninstall", "-purge"); err != nil {
+		t.Fatalf("removing: %v %s", err, complaints)
+	}
+	const site, siteName, cdnName, hops = "www.example.com:443", "www.example.com", "cdn.example.com", "23400-23415"
+	out, complaints, err = install(append(append(fromFile, "-reality", site, "-quic-ports", hops, "-quic-obfs", "-cdn", cdnName), narrowed...)...)
+	if err != nil {
+		t.Fatalf("installing with the other ways: %v\n%s\n%s", err, out, complaints)
+	}
+	t.Logf("\n%s", out)
+	has("the installer", out,
+		"It answers TLS on :443.",
+		"It answers reality on :8443.",
+		"It answers the CDN for "+cdnName+" on :80.",
+		"It answers QUIC on UDP :443 and on UDP "+hops+".",
+		"TCP port 8443", "TCP port 80", "UDP port 443 and UDP ports "+hops,
+		"At Cloudflare",
+		"Give hemn this link.")
+	link = linkOf(out)
+	for _, way := range []string{"tls", "reality", "cdn", "quic"} {
+		onlyWay(t, link, way)
+	}
+	connects(onlyWay(t, link, "reality"))
+	connects(onlyWay(t, link, "quic"))
+
+	// Someone who is not the server's client, as a censor that probes,
+	// gets the real site, with its own certificate.
+	probe2, err := tls.DialWithDialer(&net.Dialer{Timeout: 20 * time.Second}, "tcp", net.JoinHostPort(address, "8443"), &tls.Config{ServerName: siteName})
+	if err != nil {
+		t.Errorf("reality did not show a stranger the real site %s: %v", site, err)
+	} else {
+		probe2.Close()
+	}
+	// The CDN's way: the page on its other paths, and on its own path an
+	// answer that is not the page, as it waits for a WebSocket.
+	plain := &http.Client{Timeout: 20 * time.Second}
+	get := func(path string) (int, string) {
+		t.Helper()
+		resp, err := plain.Get("http://" + address + path)
+		if err != nil {
+			t.Fatalf("the CDN's way on port 80: %v", err)
+		}
+		defer resp.Body.Close()
+		page, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(page)
+	}
+	if status, page := get("/"); status != 200 || !strings.Contains(page, "<h1>Welcome</h1>") {
+		t.Errorf("the CDN's way does not give its page on port 80: %d %q", status, page)
+	}
+	secret := regexp.MustCompile(`"path": "(/[0-9a-f]+)"`).FindStringSubmatch(sh("cat " + installedConfig))
+	if secret == nil {
+		t.Fatalf("the configuration has no path for the CDN's way:\n%s", sh("cat "+installedConfig))
+	}
+	if status, page := get(secret[1]); status == 200 || strings.Contains(page, "Welcome") {
+		t.Errorf("the CDN's way gives its page on its own path: %d %q", status, page)
+	}
+
 	out, complaints, err = install("-uninstall", "-purge")
 	if err != nil {
 		t.Fatalf("removing all of it: %v\n%s\n%s", err, out, complaints)
@@ -655,4 +728,40 @@ func TestInstaller(t *testing.T) {
 	if _, err := user.Lookup(installedUser); err == nil {
 		t.Errorf("removed with its key, the user %s is still there", installedUser)
 	}
+}
+
+// onlyWay is the link with only its ways whose session is way: the client
+// tries all the ways of a link, and the test wants to see one of them work.
+func onlyWay(t *testing.T, link, way string) string {
+	t.Helper()
+	compressed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(link, "novra://"))
+	if err != nil {
+		t.Fatalf("the link: %v", err)
+	}
+	raw, err := io.ReadAll(flate.NewReader(bytes.NewReader(compressed)))
+	if err != nil {
+		t.Fatalf("the link: %v", err)
+	}
+	var profile map[string]any
+	if err := json.Unmarshal(raw, &profile); err != nil {
+		t.Fatalf("the link: %v", err)
+	}
+	var kept []any
+	for _, c := range profile["chains"].([]any) {
+		if session, _ := c.(map[string]any)["session"].(map[string]any); session != nil && session["type"] == way {
+			kept = append(kept, c)
+		}
+	}
+	if len(kept) == 0 {
+		t.Fatalf("the link has no way over %s:\n%s", way, raw)
+	}
+	profile["chains"] = kept
+	if raw, err = json.Marshal(profile); err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	w, _ := flate.NewWriter(&buf, flate.BestCompression)
+	w.Write(raw)
+	w.Close()
+	return "novra://" + base64.RawURLEncoding.EncodeToString(buf.Bytes())
 }
