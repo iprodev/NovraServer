@@ -149,6 +149,9 @@ func (m *menu) users() {
 			if d := m.ask("Days it lasts (none for no end)", ""); d != "" {
 				args = append(args, "-days", d)
 			}
+			if n := m.ask("Devices at once (none for any number)", ""); n != "" {
+				args = append(args, "-devices", n)
+			}
 			m.do(args...)
 		case "3":
 			if name := m.ask("Whose link", ""); name != "" {
@@ -165,6 +168,9 @@ func (m *menu) users() {
 			}
 			if d := m.ask("Days from now (none to keep them)", ""); d != "" {
 				args = append(args, "-days", d)
+			}
+			if n := m.ask("Devices at once (none to keep it, 0 for any number)", ""); n != "" {
+				args = append(args, "-devices", n)
 			}
 			switch strings.ToLower(m.ask("On or off (none to keep it)", "")) {
 			case "on":
@@ -191,7 +197,7 @@ func (m *menu) users() {
 
 func (m *menu) ways() {
 	for !m.done {
-		switch m.choose("Ways in", []string{"List them, with their ports", "Change a way's port", "Add a way (tls, reality, xhttp, quic, ssh, cdn, dns)", "Turn a way off or on", "Remove a way"}) {
+		switch m.choose("Ways in", []string{"List them, with their ports", "Change a way's port", "Add a way (tls, reality, xhttp, quic, ssh, cdn, dns)", "Turn a way off or on", "Remove a way", "Where clients reach this server (a domain, or an address)"}) {
 		case "1":
 			m.do("ways", "list")
 		case "2":
@@ -236,6 +242,16 @@ func (m *menu) ways() {
 			m.do("ways", "list")
 			if n := m.ask("Which way to remove (its number)", ""); n != "" && m.yes("Remove way "+n+"?") {
 				m.do("ways", "del", n)
+				m.offerReload()
+			}
+		case "6":
+			m.do("ways", "address")
+			if host := m.ask("The domain or address (a domain can point to a new address later, and to IPv6 too)", ""); host != "" {
+				args := []string{"ways", "address", host}
+				if m.yes("Every way reached there too?") {
+					args = append(args, "-ways")
+				}
+				m.do(args...)
 				m.offerReload()
 			}
 		case "0", "":

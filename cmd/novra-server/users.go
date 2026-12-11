@@ -13,6 +13,7 @@ import (
 	"net/http"
 	"net/url"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -219,6 +220,7 @@ func userCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		days                 *int
 		qr, on, off, reset   *bool
 		newKey               *bool
+		devices              *int
 	)
 	switch sub {
 	case "add", "set":
@@ -226,6 +228,7 @@ func userCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		days = flags.Int("days", 0, "")
 		expires = flags.String("expires", "", "")
 		note = flags.String("note", "", "")
+		devices = flags.Int("devices", 0, "")
 	}
 	switch sub {
 	case "add", "show":
@@ -278,7 +281,7 @@ func userCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		_, err := fmt.Fprintf(stdout, "removed %s; their link no longer works\n", name)
 		return err
 	case "add":
-		req := server.NewUserRequest{Name: name, Days: *days, Expires: *expires, Note: *note}
+		req := server.NewUserRequest{Name: name, Days: *days, Expires: *expires, Note: *note, Devices: *devices}
 		if given["days"] && given["expires"] {
 			return fmt.Errorf("%w: give -days or -expires, not both", errUsage)
 		}
@@ -332,6 +335,9 @@ func userCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if given["note"] {
 		req.Note = note
 	}
+	if given["devices"] {
+		req.Devices = devices
+	}
 	req.Reset, req.NewKey = *reset, *newKey
 	if req == (server.ChangeUserRequest{}) {
 		return fmt.Errorf("%w: nothing to change", errUsage)
@@ -374,15 +380,36 @@ func printList(w io.Writer, views []server.UserView) error {
 		return err
 	}
 	tw := tabwriter.NewWriter(w, 0, 0, 2, ' ', 0)
-	fmt.Fprintln(tw, "NAME\tUSED\tQUOTA\tENDS\tSTATE\tSESSIONS")
+	fmt.Fprintln(tw, "NAME\tUSED\tQUOTA\tENDS\tSTATE\tONLINE")
 	for _, v := range views {
 		quota := "none"
 		if v.Quota > 0 {
 			quota = amount(v.Quota)
 		}
-		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%d\n", v.Name, amount(v.Used), quota, ends(v), v.State, v.Sessions)
+		fmt.Fprintf(tw, "%s\t%s\t%s\t%s\t%s\t%s\n", v.Name, amount(v.Used), quota, ends(v), v.State, online(v))
 	}
 	return tw.Flush()
+}
+
+// online says how many of a user's devices are connected, of how many
+// may be, and over which ways.
+func online(v server.UserView) string {
+	s := fmt.Sprint(len(v.Online))
+	if v.Devices > 0 {
+		s += fmt.Sprintf("/%d", v.Devices)
+	}
+	var ways []string
+	for _, o := range v.Online {
+		for _, w := range o.Ways {
+			if !slices.Contains(ways, w) {
+				ways = append(ways, w)
+			}
+		}
+	}
+	if len(ways) > 0 {
+		s += " (" + strings.Join(ways, ", ") + ")"
+	}
+	return s
 }
 
 func printUser(w io.Writer, v server.UserView, qr bool) error {
@@ -395,6 +422,14 @@ func printUser(w io.Writer, v server.UserView, qr bool) error {
 	fmt.Fprintf(w, "ends:     %s\n", ends(v))
 	if v.Note != "" {
 		fmt.Fprintf(w, "note:     %s\n", v.Note)
+	}
+	devices := "any number"
+	if v.Devices > 0 {
+		devices = fmt.Sprint(v.Devices)
+	}
+	fmt.Fprintf(w, "devices:  %s at once, %d connected\n", devices, len(v.Online))
+	for _, o := range v.Online {
+		fmt.Fprintf(w, "          %s over %s from %s, since %s\n", o.Device, strings.Join(o.Ways, ", "), strings.Join(o.From, ", "), o.Since.Local().Format("2006-01-02 15:04"))
 	}
 	if v.Link != "" {
 		fmt.Fprintf(w, "link:\n%s\n", v.Link)

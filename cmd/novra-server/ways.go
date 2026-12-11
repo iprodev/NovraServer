@@ -5,6 +5,7 @@ package main
 import (
 	"context"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"net/http"
@@ -31,7 +32,7 @@ type ways interface {
 	add(ctx context.Context, spec server.WaySpec) (server.WayView, error)
 	change(ctx context.Context, n int, req server.ChangeWayRequest) (server.WayView, error)
 	del(ctx context.Context, n int) error
-	setAddress(ctx context.Context, address string) error
+	setAddress(ctx context.Context, address string, ways bool) error
 	// live reports whether changes take effect at once.
 	live() bool
 }
@@ -60,8 +61,8 @@ func (a apiWays) del(ctx context.Context, n int) error {
 	return a.c.do(ctx, http.MethodDelete, "/api/inbounds/"+strconv.Itoa(n), nil, nil)
 }
 
-func (a apiWays) setAddress(ctx context.Context, address string) error {
-	return a.c.do(ctx, http.MethodPut, "/api/address", map[string]string{"address": address}, nil)
+func (a apiWays) setAddress(ctx context.Context, address string, ways bool) error {
+	return a.c.do(ctx, http.MethodPut, "/api/address", map[string]any{"address": address, "ways": ways}, nil)
 }
 
 func (a apiWays) live() bool { return true }
@@ -81,8 +82,8 @@ func (l fileWays) change(_ context.Context, n int, req server.ChangeWayRequest) 
 
 func (l fileWays) del(_ context.Context, n int) error { return l.s.DeleteWay(n) }
 
-func (l fileWays) setAddress(_ context.Context, address string) error {
-	return l.s.SetAddress(address)
+func (l fileWays) setAddress(_ context.Context, address string, ways bool) error {
+	return l.s.SetAddress(address, ways)
 }
 
 func (l fileWays) live() bool { return false }
@@ -118,8 +119,13 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	flags := newFlags("ways " + sub)
 	config := flags.String("config", server.DefaultFile, "")
 	var spec server.WaySpec
-	var obfs *bool
+	var obfs, allWays *bool
+	var edit wayEdit
 	switch sub {
+	case "set":
+		edit.flags(flags)
+	case "address":
+		allWays = flags.Bool("ways", false, "")
 	case "add":
 		flags.IntVar(&spec.Port, "port", 0, "")
 		flags.StringVar(&spec.Target, "target", "", "")
@@ -135,6 +141,8 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		err = cli.Parse(flags, args, 0, 0, "")
 	case "port":
 		err = cli.Parse(flags, namesFirst(args, 2), 2, 2, "N PORT")
+	case "set":
+		err = cli.Parse(flags, namesFirst(args, 1), 1, 1, "N")
 	case "off", "on", "del":
 		err = cli.Parse(flags, namesFirst(args, 1), 1, 1, "N")
 	case "add":
@@ -142,7 +150,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	case "address":
 		err = cli.Parse(flags, namesFirst(args, 1), 0, 1, "[ADDRESS]")
 	default:
-		return cli.Bad("there is no command ways %s (want list, add, port, on, off, del, check or address)", sub)
+		return cli.Bad("there is no command ways %s (want list, add, set, port, on, off, del, check or address)", sub)
 	}
 	if err != nil {
 		return err
@@ -207,10 +215,13 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 			_, err = fmt.Fprintln(stdout, f.Host())
 			return err
 		}
-		if err := w.setAddress(ctx, flags.Arg(0)); err != nil {
+		if err := w.setAddress(ctx, flags.Arg(0), *allWays); err != nil {
 			return err
 		}
-		_, err := fmt.Fprintf(stdout, "Ways added from now on are reached at %s; those there are keep their addresses.\n", flags.Arg(0))
+		if *allWays {
+			return done(fmt.Sprintf("Every way is reached at %s now (but those through a CDN, and DNS ways).", flags.Arg(0)))
+		}
+		_, err := fmt.Fprintf(stdout, "Ways added from now on are reached at %s; those there are keep their addresses (-ways moves them too).\n", flags.Arg(0))
 		return err
 	}
 	views, err := w.list(ctx)
@@ -222,6 +233,16 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	switch sub {
+	case "set":
+		req, err := edit.request(flags)
+		if err != nil {
+			return err
+		}
+		v, err := w.change(ctx, n, req)
+		if err != nil {
+			return err
+		}
+		return done(fmt.Sprintf("Changed way %d, %s, reached at %s.", n, v.Type, v.Reach))
 	case "port":
 		port, err := strconv.Atoi(flags.Arg(1))
 		if err != nil || port < 1 || port > 65535 {
@@ -293,4 +314,68 @@ func wayNumber(views []server.WayView, which string) (int, error) {
 		return 0, fmt.Errorf("there is no %s way", which)
 	}
 	return found, nil
+}
+
+// wayEdit is what ways set takes: each setting given is changed, and ""
+// takes it back to its default.
+type wayEdit struct {
+	strings                          map[string]*string
+	stealth, obfs, noObfs, newSecret *bool
+}
+
+// The settings of a way ways set changes, by flag.
+var wayStrings = []string{"address", "name", "host", "path", "mode", "target", "server-names", "decoy", "fingerprint", "forms", "zone", "resolvers", "record", "ports", "ssh-user", "banner"}
+
+func (e *wayEdit) flags(fs *flag.FlagSet) {
+	e.strings = map[string]*string{}
+	for _, name := range wayStrings {
+		e.strings[name] = fs.String(name, "", "")
+	}
+	e.stealth = fs.Bool("stealth", false, "")
+	e.obfs = fs.Bool("obfs", false, "")
+	e.noObfs = fs.Bool("no-obfs", false, "")
+	e.newSecret = fs.Bool("new-secret", false, "")
+}
+
+func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
+	var req server.ChangeWayRequest
+	given := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { given[f.Name] = true })
+	str := func(name string) *string {
+		if !given[name] {
+			return nil
+		}
+		return e.strings[name]
+	}
+	list := func(name string) *[]string {
+		if !given[name] {
+			return nil
+		}
+		var out []string
+		for _, x := range strings.Split(*e.strings[name], ",") {
+			if x = strings.TrimSpace(x); x != "" {
+				out = append(out, x)
+			}
+		}
+		return &out
+	}
+	req.Address, req.Name, req.Host, req.Path, req.Mode = str("address"), str("name"), str("host"), str("path"), str("mode")
+	req.Target, req.Decoy, req.Fingerprint, req.Zone = str("target"), str("decoy"), str("fingerprint"), str("zone")
+	req.Record, req.Ports, req.SSHUser, req.Banner = str("record"), str("ports"), str("ssh-user"), str("banner")
+	req.ServerNames, req.Forms, req.Resolvers = list("server-names"), list("forms"), list("resolvers")
+	if given["stealth"] {
+		req.Stealth = e.stealth
+	}
+	if *e.obfs && *e.noObfs {
+		return req, cli.Bad("give -obfs or -no-obfs, not both")
+	}
+	if *e.obfs || *e.noObfs {
+		on := *e.obfs
+		req.Obfs = &on
+	}
+	req.NewSecret = *e.newSecret
+	if len(given) == 0 || (len(given) == 1 && given["config"]) {
+		return req, cli.Bad("nothing to change: give what to change, as -address vpn.example.org")
+	}
+	return req, nil
 }

@@ -93,14 +93,17 @@ const usage = `usage:
   novra-server run [-config FILE] [-v]
       serve what the configuration says (/etc/novra-server/config.json
       unless -config names another); SIGHUP reads it again
-  novra-server user add NAME [-quota 50GB] [-days 30 | -expires DATE] [-note TEXT] [-qr]
+  novra-server user add NAME [-quota 50GB] [-days 30 | -expires DATE] [-devices N] [-note TEXT] [-qr]
   novra-server user list
   novra-server user show NAME [-qr]
   novra-server user set NAME [-quota Q] [-days N | -expires DATE|never] [-on | -off]
-                        [-reset] [-new-key] [-note TEXT]
+                        [-devices N] [-reset] [-new-key] [-note TEXT]
   novra-server user del NAME
       the users and their links (with -qr, as a QR code too): through the
-      running server where it answers, else in the file; each takes -config
+      running server where it answers, else in the file; each takes -config.
+      -devices: how many of the user's devices may be connected at once (0:
+      any number); one more is turned away and told why. list and show say
+      which are connected, over which ways, from where
   novra-server panel [-config FILE] [-listen PORT|ADDR] [-address HOST] [-off]
       let NovraPanel manage this server: the management API on every address
       (on its port, or -listen), over HTTPS with a certificate of its own;
@@ -113,11 +116,19 @@ const usage = `usage:
   novra-server ways [list] | port N PORT | off N | on N | del N | check
   novra-server ways add tls|reality|xhttp|quic|ssh|cdn|dns [-port PORT] [-target SITE]
                     [-ssh-user NAME] [-host NAME] [-zone ZONE] [-ports A-B] [-obfs]
-  novra-server ways address [HOST]
+  novra-server ways set N [-address HOST[:PORT]] [-name NAME] [-host NAME] [-path PATH]
+                    [-mode M] [-target SITE] [-server-names A,B] [-decoy HOST:PORT]
+                    [-fingerprint F] [-forms whole,pieces,sni] [-zone Z] [-resolvers A,B]
+                    [-record R] [-stealth] [-ports A-B] [-obfs | -no-obfs] [-ssh-user U]
+                    [-banner B] [-new-secret]
+  novra-server ways address [HOST [-ways]]
       the ways in, numbered as list shows them, with how each fares; a new
       one on a free port. Through the running server where it answers, and
       then at once; else in the file. check fails if a way cannot listen.
-      address: where clients reach this machine, for the ways added later.
+      set changes a way's settings ("" takes one back to its default).
+      address: where clients reach this machine (a name, which may point
+      to IPv4 and IPv6 both, or an address), for the ways added later, and
+      with -ways for every way there is.
       A changed way changes the users' links: give them theirs again
   novra-server routing [show [-json]]
   novra-server routing outbound add TAG [-type socks5|http] -server HOST:PORT[,HOST:PORT...]

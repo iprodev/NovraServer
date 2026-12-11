@@ -296,7 +296,7 @@ func TestMenu(t *testing.T) {
 		t.Fatalf("init: %d %s", status, stderr)
 	}
 	input := strings.Join([]string{
-		"1", "2", "ali", "50GB", "30", // users: add ali
+		"1", "2", "ali", "50GB", "30", "2", // users: add ali, 2 devices
 		"1", "0", // list, back
 		"2", "3", "ssh", "", // ways: add ssh on a free port
 		"0",
@@ -314,7 +314,7 @@ func TestMenu(t *testing.T) {
 		t.Fatal(err)
 	}
 	f, _ := server.ReadFile(config)
-	if _, ok := f.User("ali"); !ok {
+	if u, ok := f.User("ali"); !ok || u.Devices != 2 {
 		t.Errorf("ali was not added:\n%s\n%s", out.String(), errOut.String())
 	}
 	if len(f.Inbounds) != 2 || f.Inbounds[1].Type != server.InboundSSH {
@@ -403,5 +403,53 @@ func TestABareServer(t *testing.T) {
 	}
 	if status, out, stderr := execute("ways", "del", "2", "-config", config); status != 0 || !strings.Contains(out, "Removed way 2") {
 		t.Fatalf("ways del: %d %s %s", status, out, stderr)
+	}
+}
+
+// A way changed whole, the address set for every way, and a user's
+// devices, in the file of a server that is not running.
+func TestWaysSetAndDevices(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-api", "off", "-tls-listen", ":8443", "-ssh", "-ssh-listen", ":2222"); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	if status, out, stderr := execute("ways", "set", "1", "-name", "vpn.example.org", "-forms", "whole,sni", "-config", config); status != 0 || !strings.Contains(out, "Changed way 1") {
+		t.Fatalf("ways set: %d %s %s", status, out, stderr)
+	}
+	f, _ := server.ReadFile(config)
+	if f.Inbounds[0].Name != "vpn.example.org" || len(f.Inbounds[0].Forms) != 2 {
+		t.Fatalf("the way after: %+v", f.Inbounds[0])
+	}
+	if status, _, _ := execute("ways", "set", "1", "-config", config); status != 2 {
+		t.Error("ways set with nothing to change")
+	}
+	if status, _, _ := execute("ways", "set", "1", "-name", "203.0.113.9", "-config", config); status == 0 {
+		t.Error("a TLS name that is an address")
+	}
+	secret := f.Inbounds[1].Secret
+	if status, _, stderr := execute("ways", "set", "ssh", "-new-secret", "-config", config); status != 0 {
+		t.Fatalf("a new secret: %s", stderr)
+	}
+	if f, _ := server.ReadFile(config); f.Inbounds[1].Secret == secret || f.Inbounds[1].Secret == "" {
+		t.Error("the SSH way's password did not change")
+	}
+	if status, out, stderr := execute("ways", "address", "vpn.example.org", "-ways", "-config", config); status != 0 || !strings.Contains(out, "Every way") {
+		t.Fatalf("ways address -ways: %d %s %s", status, out, stderr)
+	}
+	f, _ = server.ReadFile(config)
+	if f.Address != "vpn.example.org" || f.Inbounds[0].Address != "vpn.example.org:8443" || f.Inbounds[1].Address != "vpn.example.org:2222" {
+		t.Fatalf("the addresses: %s %s %s", f.Address, f.Inbounds[0].Address, f.Inbounds[1].Address)
+	}
+	if status, out, stderr := execute("user", "add", "ali", "-devices", "2", "-config", config); status != 0 || !strings.Contains(out, "devices:  2 at once, 0 connected") {
+		t.Fatalf("user add -devices: %d %s %s", status, out, stderr)
+	}
+	if status, out, _ := execute("user", "list", "-config", config); status != 0 || !strings.Contains(out, "0/2") {
+		t.Fatalf("user list: %s", out)
+	}
+	if status, _, _ := execute("user", "set", "ali", "-devices", "0", "-config", config); status != 0 {
+		t.Fatal("user set -devices")
+	}
+	if f, _ := server.ReadFile(config); f.Users[0].Devices != 0 {
+		t.Error("the devices did not change")
 	}
 }

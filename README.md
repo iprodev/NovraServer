@@ -215,6 +215,7 @@ novra-server user set ali -days 30 -reset        # 30 more days, the count from 
 novra-server user set ali -quota 100GB
 novra-server user set ali -off                   # and -on
 novra-server user set ali -new-key               # the old link stops working
+novra-server user set ali -devices 2             # two devices at once at most
 novra-server user del ali
 ```
 
@@ -225,6 +226,14 @@ in powers of 1000 (`50GB` is 50,000,000,000 bytes; `50GiB` is in powers of
 1024), and count what goes up and down together. `-expires 2027-01-31`
 gives an end date (the end of that day, UTC) instead of `-days`, and
 `-expires never` takes it away.
+
+`-devices N` lets a user have N devices connected at once (0, the default:
+any number). A device names itself to the server when it connects (the app
+from core v0.37.0 on; older ones are told apart by their address); one more
+is turned away, and the app says why. A device whose connection was lost
+still counts for 30 seconds, while it finds another way. `user list` and
+`user show` say which devices are connected, over which ways, and from
+where.
 
 ## The menu
 
@@ -245,8 +254,15 @@ novra-server ways add reality -target www.example.org
 novra-server ways add cdn -host cdn.example.com
 novra-server ways off 3              # and on, del
 novra-server ways check              # fails if a way cannot listen
-novra-server ways address 203.0.113.5   # where the ways added later are reached
+novra-server ways set 1 -name vpn.example.org -forms whole,sni   # change a way's settings
+novra-server ways set 3 -new-secret  # a new password for an SSH way
+novra-server ways address vpn.example.org -ways   # every way reached there
 ```
+
+`ways address` says where clients reach the machine: better a domain than
+an address, for a domain can point to a new address later, and to an IPv6
+address as well. With `-ways` every way is reached there (but those
+through a CDN, and DNS ways); without it, the ways added from then on.
 
 Through the running server's API, a change takes effect at once: a new way
 listens, a moved one moves, one turned off lets its port go, with no
@@ -357,17 +373,18 @@ what a panel can be built on.
 | Request | What it does |
 |---------|--------------|
 | `GET /api/status` | the server's key, its ways in, its totals |
-| `GET /api/users` | every user, with what each has used |
-| `POST /api/users` | add a user: `{"name", "quota", "days" or "expires", "note"}`; the user comes back with the link |
+| `GET /api/users` | every user, with what each has used, the devices they may have (`devices`) and those connected (`online`: each with its ways and addresses) |
+| `POST /api/users` | add a user: `{"name", "quota", "days" or "expires", "devices", "note", "key"}`; the user comes back with the link. `key`, the user's private key, for the same user on several servers |
 | `GET /api/users/NAME` | one user, and the link |
-| `PATCH /api/users/NAME` | change a user: `quota`, `expires`, `add_days`, `disabled`, `note`, `reset`, `new_key` |
+| `PATCH /api/users/NAME` | change a user: `quota`, `expires`, `add_days`, `disabled`, `devices`, `note`, `reset`, `new_key`, `key` |
 | `DELETE /api/users/NAME` | remove a user |
 | `GET /api/users/NAME/link` | the link (409 while the server has no way in) |
 | `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off` |
 | `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs"}`; on a free port of those usual for its type if no `port`; it serves at once |
-| `PATCH /api/inbounds/N` | move way N: `{"port"}`; turn it off or on: `{"disabled"}` |
+| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`) |
 | `DELETE /api/inbounds/N` | take way N away |
-| `PUT /api/address` | where clients reach the machine: `{"address"}` |
+| `PUT /api/address` | where clients reach the machine: `{"address", "ways"}`; `ways` true moves every way there |
+| `GET /api/system` | the machine: processors, memory, swap, disk, load, uptime, network (in all and per second), sockets, the server's own process |
 | `GET`, `PUT /api/routing` | the routing |
 | `POST /api/reload` | read the file again |
 

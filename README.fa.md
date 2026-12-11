@@ -217,6 +217,7 @@ novra-server user set ali -days 30 -reset        # ۳۰ روز بیشتر، شم
 novra-server user set ali -quota 100GB
 novra-server user set ali -off                   # و -on
 novra-server user set ali -new-key               # لینک قبلی دیگر کار نمی‌کند
+novra-server user set ali -devices 2             # حداکثر دو دستگاه همزمان
 novra-server user del ali
 ```
 
@@ -228,6 +229,16 @@ novra-server user del ali
 یعنی ۵۰٬۰۰۰٬۰۰۰٬۰۰۰ بایت؛ `50GiB` بر پایه‌ی ۱۰۲۴)، و ارسال و دریافت با هم شمرده می‌شوند.
 `-expires 2027-01-31` به جای `-days` تاریخ پایان می‌دهد (پایان همان روز به وقت UTC)، و
 `-expires never` آن را برمی‌دارد.
+
+`-devices N` یعنی مشتری حداکثر N دستگاه همزمان وصل داشته باشد (۰، پیش‌فرض: هر تعداد).
+هر دستگاه وقتی وصل می‌شود خودش را به سرور معرفی می‌کند (اپ از هسته‌ی v0.37.0 به بعد؛
+نسخه‌های قدیمی‌تر با آدرسشان از هم جدا می‌شوند)؛ دستگاه اضافه رد می‌شود و اپ دلیلش را
+می‌گوید. دستگاهی که اتصالش قطع شده تا ۳۰ ثانیه هنوز حساب می‌شود، تا راه دیگری پیدا کند.
+`user list` و `user show` می‌گویند کدام دستگاه‌ها وصل‌اند، از کدام راه و از کجا.
+
+`ways address` می‌گوید کلاینت‌ها از کجا به ماشین برسند: دامنه بهتر از آدرس است، چون دامنه
+را می‌شود بعداً به آدرس تازه‌ای برد، و به آدرس IPv6 هم. با `-ways` همه‌ی راه‌ها از آنجا
+در دسترس‌اند (جز راه‌های پشت CDN و راه DNS)؛ بی آن، راه‌هایی که از آن به بعد اضافه شوند.
 
 ## منو
 
@@ -249,7 +260,9 @@ novra-server ways add reality -target www.example.org
 novra-server ways add cdn -host cdn.example.com
 novra-server ways off 3              # و on و del
 novra-server ways check              # اگر راهی نتواند گوش بدهد خطا می‌دهد
-novra-server ways address 203.0.113.5   # جایی که راه‌های بعدی از آن در دسترس‌اند
+novra-server ways set 1 -name vpn.example.org -forms whole,sni   # تغییر تنظیمات یک راه
+novra-server ways set 3 -new-secret  # رمز تازه برای راه SSH
+novra-server ways address vpn.example.org -ways   # همه‌ی راه‌ها از آنجا
 ```
 
 <div dir="rtl">
@@ -365,17 +378,18 @@ JSON روی HTTP، روی آدرسی که در `api` است (loopback ماشین
 | درخواست | کارش |
 |---------|------|
 | `GET /api/status` | کلید سرور، راه‌های ورود، جمع مصرف |
-| `GET /api/users` | همه‌ی مشتری‌ها، با مصرف هر کدام |
-| `POST /api/users` | افزودن مشتری: `{"name", "quota", "days" یا "expires", "note"}`؛ مشتری با لینکش برمی‌گردد |
+| `GET /api/users` | همه‌ی مشتری‌ها، با مصرف هر کدام، تعداد دستگاهی که می‌توانند داشته باشند (`devices`) و دستگاه‌های وصل (`online`: هر کدام با راه‌ها و آدرس‌هایش) |
+| `POST /api/users` | افزودن مشتری: `{"name", "quota", "days" یا "expires", "devices", "note", "key"}`؛ مشتری با لینکش برمی‌گردد. `key` کلید خصوصی مشتری است، برای یک مشتری روی چند سرور |
 | `GET /api/users/NAME` | یک مشتری، با لینکش |
-| `PATCH /api/users/NAME` | تغییر مشتری: `quota`، `expires`، `add_days`، `disabled`، `note`، `reset`، `new_key` |
+| `PATCH /api/users/NAME` | تغییر مشتری: `quota`، `expires`، `add_days`، `disabled`، `devices`، `note`، `reset`، `new_key`، `key` |
 | `DELETE /api/users/NAME` | پاک کردن مشتری |
 | `GET /api/users/NAME/link` | لینک (تا سرور راه ورودی ندارد، 409) |
 | `GET /api/inbounds` | راه‌های ورود، شماره‌دار از ۱، با حال هر کدام: `state` یکی از `serving`، `failed` (با `error`) یا `off` |
 | `POST /api/inbounds` | افزودن راه: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs"}`؛ اگر `port` نباشد روی پورت آزادی از پورت‌های معمول آن نوع؛ همان لحظه کار می‌کند |
-| `PATCH /api/inbounds/N` | جابه‌جا کردن راه N: `{"port"}`؛ خاموش و روشن: `{"disabled"}` |
+| `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `ports`، `obfs`، `ssh_user`، `banner`، `new_secret`) |
 | `DELETE /api/inbounds/N` | برداشتن راه N |
-| `PUT /api/address` | جایی که کلاینت‌ها به ماشین می‌رسند: `{"address"}` |
+| `PUT /api/address` | جایی که کلاینت‌ها به ماشین می‌رسند: `{"address", "ways"}`؛ با `ways` همه‌ی راه‌ها به آنجا می‌روند |
+| `GET /api/system` | ماشین: پردازنده، حافظه، swap، دیسک، load، uptime، شبکه (کل و در ثانیه)، سوکت‌ها، خود سرور |
 | `GET` و `PUT /api/routing` | مسیریابی |
 | `POST /api/reload` | خواندن دوباره‌ی فایل |
 
