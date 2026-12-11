@@ -368,6 +368,26 @@ func TestWithTheRealClient(t *testing.T) {
 	d.carries(t, fetch, proxy)
 }
 
+// The same, with a link whose tunnel's answers come in A records: what
+// gets through where only addresses do.
+func TestARecordsWithTheRealClient(t *testing.T) {
+	if testing.Short() {
+		t.Skip("builds two programs and runs them")
+	}
+	b := newBench(t)
+	server, novra := b.programs()
+	d := newDestinations(t)
+	key := filepath.Join(b.dir, "server.key")
+	b.must("keygen", b.command(server, "keygen", "-key", key))
+	dns := "127.0.0.1:" + strconv.Itoa(freePort(t))
+	b.start("novra-server", exec.Command(server, "run", "-zone", "t.example", "-key", key,
+		"-listen", dns, "-allow-private", "-allow-ports", d.ports()))
+	link := b.must("link", b.command(server, "link", "-zone", "t.example", "-key", key, "-resolver", dns, "-name", "Test", "-record", "a"))
+
+	fetch, proxy, _ := b.connect(novra, link, d)
+	d.carries(t, fetch, proxy)
+}
+
 // linkIn returns the link a user command printed.
 func linkIn(t *testing.T, out string) string {
 	t.Helper()
