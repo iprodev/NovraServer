@@ -58,6 +58,19 @@ curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/insta
   sudo sh -s -- -zone t.example.com -user ali
 ```
 
+To set the server up from [NovraPanel](#novrapanel) instead, install it bare:
+no way in and no user, the management API over HTTPS for the panel, and the
+line to give the panel. The ways and the users are then added in the panel,
+and serve at once:
+
+```sh
+curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh |
+  sudo sh -s -- -bare -panel 8090
+```
+
+At a terminal, with no options, the installer asks first which of the two
+you want.
+
 Every way takes a port that nothing else on the machine has: where a
 website has 443, TLS answers on 8443 (or another that is free), and the
 installer says which. A machine that already serves a website, or runs
@@ -100,7 +113,9 @@ and the users' links stop working), or remove it, with or without its files.
 Brought up to date, a management API whose port another program has taken
 since moves to a free one (`novra-server api` says where it is, and
 `novra-server api -listen 127.0.0.1:PORT` moves it); and a server whose API
-cannot listen serves its ways all the same.
+cannot listen serves its ways all the same. A way that cannot listen does
+not stop the others either: the installer names it, and the server tries it
+again every 30 seconds.
 
 | Option            | What it does                                                        |
 |-------------------|---------------------------------------------------------------------|
@@ -120,6 +135,7 @@ cannot listen serves its ways all the same.
 | `-ssh`            | a way in that is a real SSH connection, as a censor sees it, on TCP port 2222 (or another that is free) |
 | `-yes`            | ask nothing, at a terminal too                                       |
 | `-panel PORT`     | the management API over HTTPS on TCP port PORT, for [NovraPanel](#novrapanel); prints the line to give the panel |
+| `-bare`           | no way in and no user: the server for NovraPanel to set up, its API on the port of `-panel` (8090 if not given); `-name`, if given, is where clients will reach it (its address if not) |
 | `-user NAME`      | the first user (`user1` if not given)                               |
 | `-resolver ADDR`  | a resolver for the DNS way's links; may be given more than once (`8.8.8.8` and `1.1.1.1` if not given) |
 | `-version vX.Y.Z` | the release to install, if not the latest                           |
@@ -222,14 +238,22 @@ SSH app, where typing a command line is slow.
 ## Ways in and their ports
 
 ```sh
-novra-server ways                    # the ways, numbered, with their ports
+novra-server ways                    # the ways, numbered, with their ports and how each fares
 novra-server ways port 2 8443        # way 2 on port 8443
 novra-server ways add ssh            # a new way, on a port that is free
+novra-server ways add reality -target www.example.org
+novra-server ways add cdn -host cdn.example.com
 novra-server ways off 3              # and on, del
+novra-server ways check              # fails if a way cannot listen
+novra-server ways address 203.0.113.5   # where the ways added later are reached
 ```
 
-A way's port is in the links, so after a change give people their links
-again (`novra-server user show NAME -qr`); then restart the server.
+Through the running server's API, a change takes effect at once: a new way
+listens, a moved one moves, one turned off lets its port go, with no
+restart. Where the server is not running, the file is changed, and the
+server takes it when it starts or is reloaded. A way's port is in the
+links, so after a change give people their links again
+(`novra-server user show NAME -qr`).
 
 ## Routing
 
@@ -310,14 +334,18 @@ installer runs) and read by `novra-server run`:
 - `keyless` lets in clients without a user key: links made before users
   existed. Their traffic is counted as `keyless`.
 - `exit` is what is done with each connection (below).
+- `address` is where clients reach the machine, its public address or
+  name: the ways added later are reached there. Without it the ways' own
+  addresses say it.
 - `api` is the management API (below); `state` the file where what users
   used is kept (`/var/lib/novra-server/state.json`); `log` is `debug`,
   `info` or `warn`; `key_file` the server's key (`server.key` beside the
   file).
 
 `systemctl reload novra-server` (a `SIGHUP`) makes the server read the file
-again: users, keyless clients and the exit take effect at once, the key, the
-ways in and the API when it is started again.
+again: users, keyless clients, the exit and the ways in take effect at once;
+the key and the API when it is started again. A server may have no way in
+when it has the API: the ways are added through it.
 
 ## The management API
 
@@ -334,10 +362,17 @@ what a panel can be built on.
 | `GET /api/users/NAME` | one user, and the link |
 | `PATCH /api/users/NAME` | change a user: `quota`, `expires`, `add_days`, `disabled`, `note`, `reset`, `new_key` |
 | `DELETE /api/users/NAME` | remove a user |
-| `GET /api/users/NAME/link` | the link |
+| `GET /api/users/NAME/link` | the link (409 while the server has no way in) |
+| `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off` |
+| `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs"}`; on a free port of those usual for its type if no `port`; it serves at once |
+| `PATCH /api/inbounds/N` | move way N: `{"port"}`; turn it off or on: `{"disabled"}` |
+| `DELETE /api/inbounds/N` | take way N away |
+| `PUT /api/address` | where clients reach the machine: `{"address"}` |
+| `GET`, `PUT /api/routing` | the routing |
 | `POST /api/reload` | read the file again |
 
-A failure is `{"error": "…"}`, with 400, 401, 404 or 409.
+A failure is `{"error": "…"}`, with 400, 401, 404 or 409. A change to a way
+that cannot start (its port taken, say) is undone, and said so with 409.
 
 ### NovraPanel
 
@@ -357,7 +392,8 @@ panel. The panel checks the server's certificate by its pin, and the token
 lets it change users: keep the line to yourself, and open the port to the
 panel's machine alone if you can. Run `novra-server panel` again to see the
 line; `novra-server panel -off` puts the API back on the loopback with a new
-token. The installer does all of it with `-panel 8090`.
+token. The installer does all of it with `-panel 8090`; with `-bare` too, for
+a server the panel sets up from nothing.
 
 ## Running it by hand
 

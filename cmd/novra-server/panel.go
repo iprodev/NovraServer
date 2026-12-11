@@ -18,7 +18,6 @@ import (
 	"os"
 	"path/filepath"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/iprodev/novracore/cli"
@@ -100,7 +99,7 @@ func panelCmd(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 
 	host := *address
 	if host == "" {
-		host = serverHost(f)
+		host = f.Host()
 	}
 	if host == "" {
 		return fmt.Errorf("%w: the configuration does not say the server's address; give it with -address", errUsage)
@@ -150,29 +149,6 @@ func isLoopback(host string) bool {
 	}
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
-}
-
-// serverHost is the address clients are told to reach the server by, as
-// its ways in say it.
-func serverHost(f *server.File) string {
-	for _, in := range f.Inbounds {
-		if in.Name != "" && in.Type != server.InboundCDN {
-			return in.Name
-		}
-	}
-	for _, in := range f.Inbounds {
-		if in.Address == "" || in.Type == server.InboundCDN {
-			continue
-		}
-		if host, _, err := net.SplitHostPort(in.Address); err == nil {
-			if host != "" {
-				return host
-			}
-		} else {
-			return strings.Trim(in.Address, "[]") // an address with no port
-		}
-	}
-	return ""
 }
 
 // certPin is the SHA-256 of the public key of the certificate in file, in

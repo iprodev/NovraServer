@@ -3,11 +3,12 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"io"
-	"math/rand/v2"
-	"net"
+	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"text/tabwriter"
@@ -17,276 +18,279 @@ import (
 )
 
 // linksNote is said when a change makes the links given out before wrong.
-const linksNote = "The links people have hold the old way: give them theirs again (novra-server user show NAME -qr), after the restart."
+const linksNote = "The links people have hold the old ways: give them theirs again (novra-server user show NAME -qr)."
 
-// waysCmd lists the server's ways in, and changes them: their ports, on and
-// off, and new ones.
-func waysCmd(args []string, stdout io.Writer) error {
+// reloadNote is said when a change is made in the file of a server whose
+// API does not answer.
+const reloadNote = "The server is not reached through its API: if it is running, reload it for it to take this (systemctl reload novra-server)."
+
+// ways is what the ways commands do: through a running server's API,
+// where the ways change at once, or in its file.
+type ways interface {
+	list(ctx context.Context) ([]server.WayView, error)
+	add(ctx context.Context, spec server.WaySpec) (server.WayView, error)
+	change(ctx context.Context, n int, req server.ChangeWayRequest) (server.WayView, error)
+	del(ctx context.Context, n int) error
+	setAddress(ctx context.Context, address string) error
+	// live reports whether changes take effect at once.
+	live() bool
+}
+
+func (c *apiClient) wayList(ctx context.Context) ([]server.WayView, error) {
+	var v []server.WayView
+	return v, c.do(ctx, http.MethodGet, "/api/inbounds", nil, &v)
+}
+
+// apiWays are the ways of a running server, through its API.
+type apiWays struct{ c *apiClient }
+
+func (a apiWays) list(ctx context.Context) ([]server.WayView, error) { return a.c.wayList(ctx) }
+
+func (a apiWays) add(ctx context.Context, spec server.WaySpec) (server.WayView, error) {
+	var v server.WayView
+	return v, a.c.do(ctx, http.MethodPost, "/api/inbounds", spec, &v)
+}
+
+func (a apiWays) change(ctx context.Context, n int, req server.ChangeWayRequest) (server.WayView, error) {
+	var v server.WayView
+	return v, a.c.do(ctx, http.MethodPatch, "/api/inbounds/"+strconv.Itoa(n), req, &v)
+}
+
+func (a apiWays) del(ctx context.Context, n int) error {
+	return a.c.do(ctx, http.MethodDelete, "/api/inbounds/"+strconv.Itoa(n), nil, nil)
+}
+
+func (a apiWays) setAddress(ctx context.Context, address string) error {
+	return a.c.do(ctx, http.MethodPut, "/api/address", map[string]string{"address": address}, nil)
+}
+
+func (a apiWays) live() bool { return true }
+
+// fileWays are the ways of a server that is not reached, in its file.
+type fileWays struct{ s *server.Server }
+
+func (l fileWays) list(context.Context) ([]server.WayView, error) { return l.s.Ways(), nil }
+
+func (l fileWays) add(_ context.Context, spec server.WaySpec) (server.WayView, error) {
+	return l.s.AddWay(spec)
+}
+
+func (l fileWays) change(_ context.Context, n int, req server.ChangeWayRequest) (server.WayView, error) {
+	return l.s.ChangeWay(n, req)
+}
+
+func (l fileWays) del(_ context.Context, n int) error { return l.s.DeleteWay(n) }
+
+func (l fileWays) setAddress(_ context.Context, address string) error {
+	return l.s.SetAddress(address)
+}
+
+func (l fileWays) live() bool { return false }
+
+// waysFor returns the ways of the server whose file is at path: through
+// its API where it answers, else in the file.
+func waysFor(ctx context.Context, path string) (ways, error) {
+	f, err := server.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	c, err := runningAPI(ctx, path, f)
+	if err != nil {
+		return nil, err
+	}
+	if c != nil {
+		return apiWays{c}, nil
+	}
+	s, err := server.Open(path, nil)
+	if err != nil {
+		return nil, err
+	}
+	return fileWays{s}, nil
+}
+
+// waysCmd lists the server's ways in, and changes them: new ones, their
+// ports, on and off, away; and where clients reach the machine.
+func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	if len(args) == 0 || strings.HasPrefix(args[0], "-") {
 		args = append([]string{"list"}, args...)
 	}
 	sub, args := args[0], args[1:]
 	flags := newFlags("ways " + sub)
 	config := flags.String("config", server.DefaultFile, "")
+	var spec server.WaySpec
+	var obfs *bool
 	switch sub {
-	case "list":
-		if err := cli.Parse(flags, args, 0, 0, ""); err != nil {
-			return err
-		}
-		f, err := server.ReadFile(*config)
-		if err != nil {
-			return err
-		}
-		return printWays(stdout, f)
-	case "port":
-		if err := cli.Parse(flags, namesFirst(args, 2), 2, 2, "N PORT"); err != nil {
-			return err
-		}
-		return changeWay(*config, flags.Arg(0), stdout, func(f *server.File, in *server.Inbound) error {
-			port, err := strconv.Atoi(flags.Arg(1))
-			if err != nil || port < 1 || port > 65535 {
-				return fmt.Errorf("%w: %q is not a port", errUsage, flags.Arg(1))
-			}
-			return movePort(f, in, port)
-		})
-	case "off", "on":
-		if err := cli.Parse(flags, namesFirst(args, 1), 1, 1, "N"); err != nil {
-			return err
-		}
-		return changeWay(*config, flags.Arg(0), stdout, func(_ *server.File, in *server.Inbound) error {
-			in.Disabled = sub == "off"
-			return nil
-		})
-	case "del":
-		if err := cli.Parse(flags, namesFirst(args, 1), 1, 1, "N"); err != nil {
-			return err
-		}
-		f, err := server.ReadFile(*config)
-		if err != nil {
-			return err
-		}
-		i, err := wayIndex(f, flags.Arg(0))
-		if err != nil {
-			return err
-		}
-		f.Inbounds = append(f.Inbounds[:i], f.Inbounds[i+1:]...)
-		if err := f.Validate(); err != nil {
-			return err
-		}
-		if err := f.WriteFile(*config); err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(stdout, "Removed. %s\n%s\n", restartNote, linksNote)
-		return err
 	case "add":
-		port := flags.Int("port", 0, "")
-		target := flags.String("target", "", "")
-		user := flags.String("ssh-user", "", "")
-		if err := cli.Parse(flags, namesFirst(args, 1), 1, 1, "TYPE"); err != nil {
-			return err
-		}
-		f, err := server.ReadFile(*config)
-		if err != nil {
-			return err
-		}
-		in, err := newWay(f, flags.Arg(0), *port, *target, *user)
-		if err != nil {
-			return err
-		}
-		f.Inbounds = append(f.Inbounds, in)
-		if err := f.Validate(); err != nil {
-			return err
-		}
-		if err := f.WriteFile(*config); err != nil {
-			return err
-		}
-		_, err = fmt.Fprintf(stdout, "Added %s on %s. Open the port, and restart: systemctl restart novra-server\n%s\n", in.Type, strings.Join(in.Sockets(), ", "), linksNote)
+		flags.IntVar(&spec.Port, "port", 0, "")
+		flags.StringVar(&spec.Target, "target", "", "")
+		flags.StringVar(&spec.SSHUser, "ssh-user", "", "")
+		flags.StringVar(&spec.Host, "host", "", "")
+		flags.StringVar(&spec.Zone, "zone", "", "")
+		flags.StringVar(&spec.Ports, "ports", "", "")
+		obfs = flags.Bool("obfs", false, "")
+	}
+	var err error
+	switch sub {
+	case "list", "check":
+		err = cli.Parse(flags, args, 0, 0, "")
+	case "port":
+		err = cli.Parse(flags, namesFirst(args, 2), 2, 2, "N PORT")
+	case "off", "on", "del":
+		err = cli.Parse(flags, namesFirst(args, 1), 1, 1, "N")
+	case "add":
+		err = cli.Parse(flags, namesFirst(args, 1), 1, 1, "TYPE")
+	case "address":
+		err = cli.Parse(flags, namesFirst(args, 1), 0, 1, "[ADDRESS]")
+	default:
+		return cli.Bad("there is no command ways %s (want list, add, port, on, off, del, check or address)", sub)
+	}
+	if err != nil {
 		return err
 	}
-	return cli.Bad("there is no command ways %s (want list, port, on, off, add or del)", sub)
+	w, err := waysFor(ctx, *config)
+	if err != nil {
+		return err
+	}
+	// done says what a change did, and what is left.
+	done := func(what string) error {
+		if w.live() {
+			_, err := fmt.Fprintf(stdout, "%s It takes effect now.\n%s\n", what, linksNote)
+			return err
+		}
+		_, err := fmt.Fprintf(stdout, "%s\n%s\n%s\n", what, reloadNote, linksNote)
+		return err
+	}
+	switch sub {
+	case "list":
+		views, err := w.list(ctx)
+		if err != nil {
+			return err
+		}
+		return printWays(stdout, views)
+	case "check":
+		// For the installer: every way that is on, serving.
+		if !w.live() {
+			return errors.New("the server does not answer on its management API")
+		}
+		views, err := w.list(ctx)
+		if err != nil {
+			return err
+		}
+		failed := 0
+		for _, v := range views {
+			if v.State == "failed" {
+				failed++
+				fmt.Fprintf(stdout, "%s on %s cannot listen: %s\n", v.Type, strings.Join(v.Sockets, ", "), v.Error)
+			}
+		}
+		if failed > 0 {
+			return fmt.Errorf("%d of the ways in cannot listen; the others are served", failed)
+		}
+		return nil
+	case "add":
+		spec.Type = strings.ToLower(flags.Arg(0))
+		spec.Obfs = *obfs
+		if !slices.Contains(server.WayTypes, spec.Type) {
+			return cli.Bad("a way to add is %s", strings.Join(server.WayTypes, ", "))
+		}
+		v, err := w.add(ctx, spec)
+		if err != nil {
+			return err
+		}
+		return done(fmt.Sprintf("Added %s on %s. Open the port to this machine.", v.Type, strings.Join(v.Sockets, ", ")))
+	case "address":
+		if flags.NArg() == 0 {
+			f, err := server.ReadFile(*config)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(stdout, f.Host())
+			return err
+		}
+		if err := w.setAddress(ctx, flags.Arg(0)); err != nil {
+			return err
+		}
+		_, err := fmt.Fprintf(stdout, "Ways added from now on are reached at %s; those there are keep their addresses.\n", flags.Arg(0))
+		return err
+	}
+	views, err := w.list(ctx)
+	if err != nil {
+		return err
+	}
+	n, err := wayNumber(views, flags.Arg(0))
+	if err != nil {
+		return err
+	}
+	switch sub {
+	case "port":
+		port, err := strconv.Atoi(flags.Arg(1))
+		if err != nil || port < 1 || port > 65535 {
+			return cli.Bad("%q is not a port", flags.Arg(1))
+		}
+		v, err := w.change(ctx, n, server.ChangeWayRequest{Port: port})
+		if err != nil {
+			return err
+		}
+		return done(fmt.Sprintf("Changed: %s on %s.", v.Type, strings.Join(v.Sockets, ", ")))
+	case "off", "on":
+		disabled := sub == "off"
+		v, err := w.change(ctx, n, server.ChangeWayRequest{Disabled: &disabled})
+		if err != nil {
+			return err
+		}
+		return done(fmt.Sprintf("Way %d, %s, is %s.", n, v.Type, sub))
+	}
+	if err := w.del(ctx, n); err != nil {
+		return err
+	}
+	return done(fmt.Sprintf("Removed way %d.", n))
 }
 
 // printWays lists the ways in, numbered as the commands take them.
-func printWays(w io.Writer, f *server.File) error {
+func printWays(w io.Writer, views []server.WayView) error {
+	if len(views) == 0 {
+		_, err := fmt.Fprintln(w, "No way in yet: novra-server ways add TYPE (or in NovraPanel).")
+		return err
+	}
 	tw := tabwriter.NewWriter(w, 0, 4, 2, ' ', 0)
 	fmt.Fprintln(tw, "N\tWAY\tLISTENS ON\tCLIENTS REACH\t")
-	for i, in := range f.Inbounds {
-		reach := in.Address
-		switch {
-		case in.Host != "":
-			reach = in.Host + " (through the CDN)"
-		case reach == "" && in.Name != "":
-			reach = in.Name
-		case in.Type == server.InboundDNS:
-			reach = in.Zone
+	for _, v := range views {
+		reach := v.Reach
+		if v.Host != "" {
+			reach += " (through the CDN)"
 		}
-		more := ""
-		if in.Disabled {
-			more = "off"
+		state := v.State
+		if v.Disabled {
+			state = "off"
 		}
-		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", i+1, in.Type, strings.Join(in.Sockets(), ", "), reach, more)
+		if v.State == "failed" {
+			state = "failed: " + v.Error
+		}
+		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", v.N, v.Type, strings.Join(v.Sockets, ", "), reach, state)
 	}
 	return tw.Flush()
 }
 
-// wayIndex finds a way by its number, or by its type where it is the only
-// one of it.
-func wayIndex(f *server.File, which string) (int, error) {
+// wayNumber finds a way by its number, or by its type where it is the
+// only one of it.
+func wayNumber(views []server.WayView, which string) (int, error) {
 	if n, err := strconv.Atoi(which); err == nil {
-		if n < 1 || n > len(f.Inbounds) {
+		if n < 1 || n > len(views) {
 			return 0, fmt.Errorf("there is no way %d (novra-server ways lists them)", n)
 		}
-		return n - 1, nil
+		return n, nil
 	}
-	found := -1
-	for i, in := range f.Inbounds {
-		if in.Type == which {
-			if found >= 0 {
+	found := 0
+	for _, v := range views {
+		if v.Type == which {
+			if found > 0 {
 				return 0, fmt.Errorf("there are several %s ways: give its number (novra-server ways lists them)", which)
 			}
-			found = i
+			found = v.N
 		}
 	}
-	if found < 0 {
+	if found == 0 {
 		return 0, fmt.Errorf("there is no %s way", which)
 	}
 	return found, nil
-}
-
-func changeWay(config, which string, stdout io.Writer, edit func(f *server.File, in *server.Inbound) error) error {
-	f, err := server.ReadFile(config)
-	if err != nil {
-		return err
-	}
-	i, err := wayIndex(f, which)
-	if err != nil {
-		return err
-	}
-	if err := edit(f, &f.Inbounds[i]); err != nil {
-		return err
-	}
-	if err := f.Validate(); err != nil {
-		return err
-	}
-	if err := f.WriteFile(config); err != nil {
-		return err
-	}
-	_, err = fmt.Fprintf(stdout, "Changed: %s on %s. %s\n%s\n", f.Inbounds[i].Type, strings.Join(f.Inbounds[i].Sockets(), ", "), restartNote, linksNote)
-	return err
-}
-
-// movePort has a way listen on port, and the links say so, where they said
-// the old one; it refuses a port something else has.
-func movePort(f *server.File, in *server.Inbound, port int) error {
-	host, old, err := net.SplitHostPort(in.ListenAddress())
-	if err != nil {
-		return err
-	}
-	if strconv.Itoa(port) == old {
-		return nil
-	}
-	network := "tcp"
-	if in.Type == server.InboundQUIC {
-		network = "udp"
-	}
-	if !portFree(network, net.JoinHostPort(host, strconv.Itoa(port))) {
-		return fmt.Errorf("%s port %d is taken on this machine", strings.ToUpper(network), port)
-	}
-	if in.Type == server.InboundDNS {
-		return errors.New("the DNS way answers on port 53, where resolvers ask")
-	}
-	in.Listen = net.JoinHostPort(host, strconv.Itoa(port))
-	if in.Address != "" && in.Host == "" {
-		if h, p, err := net.SplitHostPort(in.Address); err == nil && p == old {
-			in.Address = net.JoinHostPort(h, strconv.Itoa(port))
-		}
-	}
-	return nil
-}
-
-// freePort is the first of the ports that is free on this machine, or one at
-// random above 20000.
-func freePort(network string, ports ...int) int {
-	for _, p := range ports {
-		if p > 0 && portFree(network, ":"+strconv.Itoa(p)) {
-			return p
-		}
-	}
-	for range 200 {
-		p := 20000 + rand.IntN(40000)
-		if portFree(network, ":"+strconv.Itoa(p)) {
-			return p
-		}
-	}
-	return 0
-}
-
-// newWay is a way in of the type asked for, on a free port, reached where
-// the server's other ways are.
-func newWay(f *server.File, kind string, port int, target, sshUser string) (server.Inbound, error) {
-	host := serverHost(f)
-	name := ""
-	for _, in := range f.Inbounds {
-		if in.Name != "" && in.Type != server.InboundCDN {
-			name = in.Name
-		}
-	}
-	if host == "" {
-		return server.Inbound{}, errors.New("the configuration does not say where clients reach this machine")
-	}
-	pick := func(network string, prefer ...int) (string, error) {
-		if port != 0 {
-			if !portFree(network, ":"+strconv.Itoa(port)) {
-				return "", fmt.Errorf("%s port %d is taken on this machine", strings.ToUpper(network), port)
-			}
-			return strconv.Itoa(port), nil
-		}
-		p := freePort(network, prefer...)
-		if p == 0 {
-			return "", errors.New("no free port was found")
-		}
-		return strconv.Itoa(p), nil
-	}
-	switch kind {
-	case server.InboundTLS:
-		p, err := pick("tcp", 443, 8443, 2096, 2087)
-		if err != nil {
-			return server.Inbound{}, err
-		}
-		return server.Inbound{Type: kind, Listen: ":" + p, Name: name, Address: net.JoinHostPort(host, p)}, nil
-	case server.InboundXHTTP:
-		p, err := pick("tcp", 2053, 2083, 8443, 2096)
-		if err != nil {
-			return server.Inbound{}, err
-		}
-		return server.Inbound{Type: kind, Listen: ":" + p, Name: name, Address: net.JoinHostPort(host, p), Path: "/" + randomHex(8)}, nil
-	case server.InboundSSH:
-		p, err := pick("tcp", 2222, 22222, 2022)
-		if err != nil {
-			return server.Inbound{}, err
-		}
-		if sshUser == "" {
-			sshUser = "ubuntu"
-		}
-		return server.Inbound{Type: kind, Listen: ":" + p, Address: net.JoinHostPort(host, p), User: sshUser, Secret: randomHex(16)}, nil
-	case server.InboundQUIC:
-		p, err := pick("udp", 443, 8443, 2053)
-		if err != nil {
-			return server.Inbound{}, err
-		}
-		return server.Inbound{Type: kind, Listen: ":" + p, Name: name, Address: net.JoinHostPort(host, p)}, nil
-	case server.InboundReality:
-		if target == "" {
-			return server.Inbound{}, fmt.Errorf("%w: reality needs -target, the real site (www.example.org)", errUsage)
-		}
-		if _, _, err := net.SplitHostPort(target); err != nil {
-			target = net.JoinHostPort(target, "443")
-		}
-		p, err := pick("tcp", 443, 8443, 2087)
-		if err != nil {
-			return server.Inbound{}, err
-		}
-		return server.Inbound{Type: kind, Listen: ":" + p, Address: net.JoinHostPort(host, p), Target: target}, nil
-	}
-	return server.Inbound{}, fmt.Errorf("%w: a way to add is tls, xhttp, ssh, quic or reality", errUsage)
 }

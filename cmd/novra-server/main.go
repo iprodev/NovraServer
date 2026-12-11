@@ -86,6 +86,10 @@ const usage = `usage:
       -certificate and -certificate-key: a certificate from files (one from
       Let's Encrypt, say) for every way that has one.
       It never overwrites a configuration
+  novra-server init -bare -address HOST [-config FILE] [-api ADDR] [-key FILE]
+      a configuration with no way in and no user: the management API alone,
+      through which NovraPanel (or novra-server ways add, user add) adds
+      them; HOST is where clients will reach this machine
   novra-server run [-config FILE] [-v]
       serve what the configuration says (/etc/novra-server/config.json
       unless -config names another); SIGHUP reads it again
@@ -106,10 +110,15 @@ const usage = `usage:
   novra-server api [-config FILE] [-listen ADDR]
       where the management API listens; -listen moves it, as where something
       else has taken its port. Restart the server after a change
-  novra-server ways [list] | port N PORT | off N | on N | del N
-  novra-server ways add tls|xhttp|ssh|quic|reality [-port PORT] [-target SITE] [-ssh-user NAME]
-      the ways in, numbered as list shows them; a new one on a free port.
-      A changed port changes the users' links: give them theirs again
+  novra-server ways [list] | port N PORT | off N | on N | del N | check
+  novra-server ways add tls|reality|xhttp|quic|ssh|cdn|dns [-port PORT] [-target SITE]
+                    [-ssh-user NAME] [-host NAME] [-zone ZONE] [-ports A-B] [-obfs]
+  novra-server ways address [HOST]
+      the ways in, numbered as list shows them, with how each fares; a new
+      one on a free port. Through the running server where it answers, and
+      then at once; else in the file. check fails if a way cannot listen.
+      address: where clients reach this machine, for the ways added later.
+      A changed way changes the users' links: give them theirs again
   novra-server routing [show [-json]]
   novra-server routing outbound add TAG [-type socks5|http] -server HOST:PORT[,HOST:PORT...]
                                         [-username NAME -password PASS]
@@ -203,7 +212,7 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	case "routing":
 		return routingCmd(ctx, args, stdout, stderr)
 	case "ways":
-		return waysCmd(args, stdout)
+		return waysCmd(ctx, args, stdout)
 	case "menu":
 		return menuCmd(ctx, args, os.Stdin, stdout, stderr)
 	case "help", "-h", "--help":

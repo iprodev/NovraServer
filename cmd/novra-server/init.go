@@ -6,6 +6,7 @@ import (
 	"crypto/rand"
 	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"io/fs"
@@ -68,9 +69,13 @@ func initCmd(args []string, stdout io.Writer) error {
 	forms := flags.String("forms", "", "")
 	certFile := flags.String("certificate", "", "")
 	certKey := flags.String("certificate-key", "", "")
+	bare := flags.Bool("bare", false, "")
 	flags.Var(&resolvers, "resolver", "")
 	if err := parse(flags, args); err != nil {
 		return err
+	}
+	if *bare {
+		return initBare(*config, *address, *name, *api, *keyFile, *state, *mode, *upstream, *allowPorts, *allowPrivate, flags, stdout)
 	}
 	tls := (*name != "" || *address != "") && !*noTLS
 	reality := *realityTarget != ""
@@ -299,6 +304,87 @@ func initCmd(args []string, stdout io.Writer) error {
 		return err
 	}
 	return printUser(stdout, v, *qr)
+}
+
+// initBare writes a configuration with no way in and no user, and the
+// management API, through which they are added: by NovraPanel, or by the
+// ways and user commands.
+func initBare(config, address, name, api, keyFile, state, mode, upstream, allowPorts string, allowPrivate bool, flags interface{ Visit(func(*flag.Flag)) }, stdout io.Writer) error {
+	allowed := map[string]bool{"config": true, "address": true, "name": true, "api": true, "key": true, "state": true,
+		"mode": true, "upstream": true, "allow-ports": true, "allow-private": true, "bare": true}
+	var bad []string
+	flags.Visit(func(f *flag.Flag) {
+		if !allowed[f.Name] {
+			bad = append(bad, "-"+f.Name)
+		}
+	})
+	if len(bad) > 0 {
+		return fmt.Errorf("%w: -bare makes a server with no way in and no user, which are added later: not with %s", errUsage, strings.Join(bad, ", "))
+	}
+	if api == "off" {
+		return fmt.Errorf("%w: -bare needs the management API, which the ways are added through", errUsage)
+	}
+	host := hostOf(address)
+	if host == "" {
+		host = name
+	}
+	if host == "" {
+		return fmt.Errorf("%w: -bare needs -address (or -name): where clients will reach this machine", errUsage)
+	}
+	if _, err := os.Stat(config); err == nil {
+		return fmt.Errorf("%s is there already: init does not overwrite a configuration", config)
+	} else if !errors.Is(err, fs.ErrNotExist) {
+		return err
+	}
+	ports, err := parsePorts(allowPorts)
+	if err != nil {
+		return err
+	}
+	f := &server.File{
+		Address: host,
+		Exit:    server.Exit{Mode: mode, Upstream: upstream, AllowPorts: ports, AllowPrivate: allowPrivate},
+		Users:   []server.User{},
+		API:     &server.API{Listen: api, Token: server.NewToken()},
+		State:   state,
+	}
+	if keyFile != "" {
+		f.KeyFile = keyFile
+	}
+	if err := f.Validate(); err != nil {
+		return err
+	}
+	dir := filepath.Dir(config)
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	var made string
+	if keyFile == "" {
+		key := filepath.Join(dir, "server.key")
+		switch _, err := os.Stat(key); {
+		case err == nil:
+		case errors.Is(err, fs.ErrNotExist):
+			priv, _, err := server.GenerateKey()
+			if err != nil {
+				return err
+			}
+			if err := writeNew(key, []byte(server.FormatKey(priv)+"\n")); err != nil {
+				return err
+			}
+			made = key
+		default:
+			return err
+		}
+	} else if _, err := server.ReadKey(keyFile); err != nil {
+		return err
+	}
+	if err := f.WriteFile(config); err != nil {
+		if made != "" {
+			os.Remove(made)
+		}
+		return err
+	}
+	_, err = fmt.Fprintf(stdout, "wrote %s: no way in and no user yet; add them in NovraPanel, or with novra-server ways add and user add\n", config)
+	return err
 }
 
 // hostOf returns the host of an address that may have a port.

@@ -191,7 +191,7 @@ func (m *menu) users() {
 
 func (m *menu) ways() {
 	for !m.done {
-		switch m.choose("Ways in", []string{"List them, with their ports", "Change a way's port", "Add a way (tls, xhttp, ssh, quic, reality)", "Turn a way off or on", "Remove a way"}) {
+		switch m.choose("Ways in", []string{"List them, with their ports", "Change a way's port", "Add a way (tls, reality, xhttp, quic, ssh, cdn, dns)", "Turn a way off or on", "Remove a way"}) {
 		case "1":
 			m.do("ways", "list")
 		case "2":
@@ -200,19 +200,26 @@ func (m *menu) ways() {
 			port := m.ask("The new port", "")
 			if n != "" && port != "" {
 				m.do("ways", "port", n, port)
-				m.offerRestart()
+				m.offerReload()
 			}
 		case "3":
-			kind := m.ask("Which (tls, xhttp, ssh, quic, reality)", "xhttp")
+			kind := m.ask("Which (tls, reality, xhttp, quic, ssh, cdn, dns)", "xhttp")
 			args := []string{"ways", "add", kind}
-			if kind == server.InboundReality {
+			switch kind {
+			case server.InboundReality:
 				args = append(args, "-target", m.ask("The real site it looks like", "www.microsoft.com"))
+			case server.InboundCDN:
+				args = append(args, "-host", m.ask("The name at Cloudflare, proxied, pointing here (cdn.example.com)", ""))
+			case server.InboundDNS:
+				args = append(args, "-zone", m.ask("The zone the server answers DNS for (t.example.com)", ""))
 			}
-			if p := m.ask("Its port (none: one that is free)", ""); p != "" {
-				args = append(args, "-port", p)
+			if kind != server.InboundDNS {
+				if p := m.ask("Its port (none: one that is free)", ""); p != "" {
+					args = append(args, "-port", p)
+				}
 			}
 			m.do(args...)
-			m.offerRestart()
+			m.offerReload()
 		case "4":
 			m.do("ways", "list")
 			n := m.ask("Which way (its number)", "")
@@ -224,12 +231,12 @@ func (m *menu) ways() {
 			} else {
 				m.do("ways", "off", n)
 			}
-			m.offerRestart()
+			m.offerReload()
 		case "5":
 			m.do("ways", "list")
 			if n := m.ask("Which way to remove (its number)", ""); n != "" && m.yes("Remove way "+n+"?") {
 				m.do("ways", "del", n)
-				m.offerRestart()
+				m.offerReload()
 			}
 		case "0", "":
 			return
@@ -319,7 +326,7 @@ func (m *menu) certificates() {
 				fmt.Fprintln(m.errOut, "novra-server:", err)
 				continue
 			}
-			host := serverHost(f)
+			host := f.Host()
 			name = m.ask("For which name or address", host)
 			if name == "" {
 				continue
@@ -355,7 +362,7 @@ func (m *menu) panel() {
 	for !m.done {
 		switch m.choose("NovraPanel", []string{"Let it manage this server: the API on a port, and the line to paste into the panel", "Show the line again", "Stop it: the API back on the loopback, with a new token"}) {
 		case "1":
-			port := m.ask("The API's port", fmt.Sprint(freePort("tcp", 8090, 8091, 9090)))
+			port := m.ask("The API's port", fmt.Sprint(server.FreePort("tcp", 8090, 8091, 9090)))
 			m.do("panel", "-listen", port)
 			m.offerRestart()
 		case "2":
@@ -392,6 +399,21 @@ func (m *menu) service() {
 }
 
 // offerRestart asks to restart the server, for it to take a change in.
+// offerReload offers to have the server read its file again, where a
+// change to its ways was made there: through its API they change at once.
+func (m *menu) offerReload() {
+	f, err := server.ReadFile(m.config)
+	if err != nil {
+		return
+	}
+	if c, _ := runningAPI(m.ctx, m.config, f); c != nil {
+		return
+	}
+	if m.systemd && m.yes("Have the server read its file again now?") {
+		m.system("systemctl", "reload", "novra-server")
+	}
+}
+
 func (m *menu) offerRestart() {
 	if m.systemd && m.yes("Restart the server now?") {
 		m.restart()

@@ -99,6 +99,11 @@ func TestInstallerSaysWhatIsWrong(t *testing.T) {
 			{[]string{"-user", "$(reboot)"}, "the user may hold only"},
 			{[]string{"-tls-listen", "`reboot`:443"}, "the address to listen on for TLS may hold only"},
 			{[]string{"-zone", "t.example.com", "-purge"}, "-purge goes with -uninstall"},
+			{[]string{"-bare", "-zone", "t.example.com"}, "-bare makes a server with no way in"},
+			{[]string{"-bare", "-quic"}, "-bare makes a server with no way in"},
+			{[]string{"-bare", "-user", "bob"}, "-bare makes a server with no user"},
+			{[]string{"-bare", "-purge"}, "-purge goes with -uninstall"},
+			{[]string{"-bare", "-panel", "99999"}, "-panel needs a TCP port"},
 			// Nothing that a shell or systemd would read as more than
 			// a word gets as far as the service's command line.
 			{[]string{"-zone", "t.example.com reboot"}, "the zone may hold only"},
@@ -892,6 +897,90 @@ func TestInstaller(t *testing.T) {
 	if status, page := get(secret[1]); status == 200 || strings.Contains(page, "Welcome") {
 		t.Errorf("the CDN's way gives its page on its own path: %d %q", status, page)
 	}
+
+	// A server for NovraPanel alone: no way in and no user; the panel adds
+	// a way through the API, which serves at once, and a user, whose link
+	// the client connects with.
+	t.Log("— a server for the panel alone")
+	if _, complaints, err := install("-uninstall", "-purge"); err != nil {
+		t.Fatalf("removing: %v %s", err, complaints)
+	}
+	out, complaints, err = install(append([]string{"-bare", "-panel", "8091", "-binary", server}, narrowed...)...)
+	if err != nil {
+		t.Fatalf("installing for the panel alone: %v\n%s\n%s", err, out, complaints)
+	}
+	t.Logf("\n%s", out)
+	has("the installer, for the panel alone", out, "TCP port 8091", "In NovraPanel, add this server with this line.", "It has no way in and no user yet")
+	if strings.Contains(out, "It answers") || strings.Contains(out, "this link") {
+		t.Errorf("a server with no way in is said to answer, or to have a link:\n%s", out)
+	}
+	running()
+	found = regexp.MustCompile(`(?m)^\s+(novra-api://\S+)$`).FindStringSubmatch(out)
+	if found == nil {
+		t.Fatalf("no line for the panel:\n%s", out)
+	}
+	if panelURL, err = url.Parse(found[1]); err != nil || panelURL.Hostname() != address {
+		t.Fatalf("the panel's line %q: %v", found[1], err)
+	}
+	pin = panelURL.Query().Get("pin")
+	asPanel := func(method, path string, body any, out any) int {
+		t.Helper()
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, "https://127.0.0.1:8091"+path, r)
+		req.Header.Set("Authorization", "Bearer "+panelURL.Query().Get("token"))
+		resp, err := panelClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s, as the panel: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		if out != nil && resp.StatusCode < 300 {
+			if err := json.Unmarshal(data, out); err != nil {
+				t.Fatalf("%s %s: %v %s", method, path, err, data)
+			}
+		}
+		if resp.StatusCode >= 300 {
+			t.Logf("%s %s: %d %s", method, path, resp.StatusCode, data)
+		}
+		return resp.StatusCode
+	}
+	var ways []map[string]any
+	if code := asPanel(http.MethodGet, "/api/inbounds", nil, &ways); code != http.StatusOK || len(ways) != 0 {
+		t.Fatalf("the ways of a server for the panel alone: %d %v", code, ways)
+	}
+	var way map[string]any
+	if code := asPanel(http.MethodPost, "/api/inbounds", map[string]any{"type": "tls"}, &way); code != http.StatusCreated || way["state"] != "serving" {
+		t.Fatalf("a TLS way added as the panel: %d %v", code, way)
+	}
+	t.Logf("the way added: %v", way)
+	var bob map[string]any
+	if code := asPanel(http.MethodPost, "/api/users", map[string]any{"name": "bob"}, &bob); code != http.StatusCreated || bob["link"] == nil {
+		t.Fatalf("a user added as the panel: %d %v", code, bob)
+	}
+	running()
+	connects(bob["link"].(string))
+	// The certificate the server made for the way, when it was added, is
+	// its own to read, and the installer's next run keeps it so.
+	if info, err := os.Stat(installedDir + "/tls.crt"); err != nil {
+		t.Errorf("the way's certificate: %v", err)
+	} else if owner := info.Sys().(*syscall.Stat_t); strconv.Itoa(int(owner.Uid)) != as.Uid {
+		t.Errorf("the way's certificate is of user %d", owner.Uid)
+	}
+	if list := b.must("ways", exec.Command(installedProgram, "ways")); !strings.Contains(list, "serving") {
+		t.Errorf("the ways, as the command lists them:\n%s", list)
+	}
+	out, complaints, err = install("-binary", server)
+	if err != nil {
+		t.Fatalf("the server for the panel, brought up to date: %v\n%s\n%s", err, out, complaints)
+	}
+	if strings.Contains(out, "cannot listen") {
+		t.Errorf("after an update, a way cannot listen:\n%s", out)
+	}
+	connects(bob["link"].(string))
 
 	out, complaints, err = install("-uninstall", "-purge")
 	if err != nil {

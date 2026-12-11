@@ -118,10 +118,10 @@ func certCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error
 // chooseChallenge is how a name is proven where nothing was said: by HTTP
 // on port 80 if it is free, else by TLS on port 443 if that is free.
 func chooseChallenge(r certs.Request) string {
-	if portFree("tcp", r.HTTPAddr) {
+	if server.PortFree("tcp", r.HTTPAddr) {
 		return certs.HTTP
 	}
-	if portFree("tcp", r.TLSAddr) {
+	if server.PortFree("tcp", r.TLSAddr) {
 		return certs.TLS
 	}
 	return certs.HTTP // and it says the port is taken
@@ -135,24 +135,6 @@ func challengeName(r certs.Request) string {
 		return "TLS on " + r.TLSAddr
 	}
 	return "HTTP on " + r.HTTPAddr
-}
-
-// portFree reports whether something could listen at addr.
-func portFree(network, addr string) bool {
-	if network == "udp" {
-		c, err := net.ListenPacket("udp", addr)
-		if err != nil {
-			return false
-		}
-		c.Close()
-		return true
-	}
-	ln, err := net.Listen("tcp", addr)
-	if err != nil {
-		return false
-	}
-	ln.Close()
-	return true
 }
 
 func when(t time.Time) string {

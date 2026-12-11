@@ -143,10 +143,11 @@ func (c *apiClient) do(ctx context.Context, method, path string, body, out any) 
 		if e.Error == "" {
 			e.Error = resp.Status
 		}
-		switch resp.StatusCode {
-		case http.StatusNotFound:
+		switch {
+		case !strings.HasPrefix(path, "/api/users"):
+		case resp.StatusCode == http.StatusNotFound:
 			return fmt.Errorf("%w: %s", server.ErrNoUser, e.Error)
-		case http.StatusConflict:
+		case resp.StatusCode == http.StatusConflict:
 			return fmt.Errorf("%w: %s", server.ErrUserExists, e.Error)
 		}
 		return errors.New(e.Error)
@@ -404,6 +405,8 @@ func printUser(w io.Writer, v server.UserView, qr bool) error {
 			}
 			fmt.Fprintln(w, "If the code does not fit, turn the phone sideways or make the text smaller.")
 		}
+	} else {
+		fmt.Fprintln(w, "link:     none yet: the server has no way in that is on (novra-server ways add TYPE)")
 	}
 	return nil
 }

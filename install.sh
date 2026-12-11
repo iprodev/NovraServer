@@ -35,6 +35,7 @@ RUNAS=novra-server
 usage() {
 	cat << EOF
 usage: install.sh [-zone ZONE] [-name NAME] [options] [-- options for init]
+       install.sh -bare [-panel PORT] [-name NAME]
        install.sh -uninstall [-purge]
 
 Installs novra-server as a systemd service, or brings an installed one to
@@ -92,6 +93,12 @@ for users, ways in, routing, certificates and the panel.
                     over HTTPS on TCP port PORT (8090, say), and a line to
                     paste into the panel, printed at the end; also on a
                     server installed before
+  -bare             the server alone, for NovraPanel to set up: no way in
+                    and no user, its management API over HTTPS on the port
+                    of -panel (8090 if not given); the ways and the users
+                    are added in the panel, and serve at once. -name, if
+                    given, is where clients will reach it (its address if
+                    not)
   -- ARGUMENTS      more for \`novra-server init\`, for example
                     -allow-ports 80,443
 
@@ -244,6 +251,8 @@ main() {
 	extra=
 	removing=
 	purging=
+	bare=
+	userset=
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
@@ -252,7 +261,10 @@ main() {
 			case "$1" in
 			-zone) zone=$2 ;;
 			-name) name=$2 ;;
-			-user) first=$2 ;;
+			-user)
+				first=$2
+				userset=yes
+				;;
 			-version) version=$2 ;;
 			-from) from=${2%/} ;;
 			-binary) binary=$2 ;;
@@ -298,6 +310,10 @@ main() {
 			yes=yes
 			shift
 			;;
+		-bare)
+			bare=yes
+			shift
+			;;
 		-quic)
 			quic=yes
 			shift
@@ -338,7 +354,7 @@ main() {
 	# start, or remove it.
 	again=
 	if [ -z "$removing$yes" ] && [ -e "$CONFIG" ] && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
-		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary" ] && [ -n "$tls" ] &&
+		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary$bare" ] && [ -n "$tls" ] &&
 		(: < /dev/tty) 2> /dev/null; then
 		installed=$("$BIN" version 2> /dev/null) || installed="a program that does not run here"
 		state=stopped
@@ -363,11 +379,34 @@ main() {
 	# up again: what it needs is asked.
 	lename=
 	if [ -z "$removing$yes" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
-		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary" ] && [ -n "$tls" ] &&
+		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary$bare" ] && [ -n "$tls" ] &&
 		(: < /dev/tty) 2> /dev/null; then
 		address=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
 		say "Installing novra-server. A few questions; Enter takes what is in brackets."
 		say
+		say "  1. set it up here: its ways in and a first user"
+		say "  2. for NovraPanel alone: no way in and no user yet; they are added in the panel"
+		ask "Which" 1
+		case "$answer" in
+		1) ;;
+		2) bare=yes ;;
+		*) fail "there is no choice $answer" ;;
+		esac
+		say
+	fi
+	if [ -n "$bare" ] && [ -z "$removing$yes$panel" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
+		(: < /dev/tty) 2> /dev/null; then
+		address=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+		if [ -z "$name" ]; then
+			ask "Where clients will reach this machine: its domain name, or its address" "$address"
+			[ "$answer" = "$address" ] || name=$answer
+		fi
+		ask "The port of the API, for the panel" 8090
+		panel=$answer
+		say
+	elif [ -z "$removing$yes" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
+		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary$bare" ] && [ -n "$tls" ] &&
+		(: < /dev/tty) 2> /dev/null; then
 		ask "The server's domain name, if one points to this machine (none: its address${address:+, $address})" ""
 		name=$answer
 		plain "the name" "$name"
@@ -445,8 +484,16 @@ main() {
 		'' | *:*) ;;
 		*) reality=$reality:443 ;;
 	esac
-	if [ -z "$removing" ]; then
-		[ -z "$purging" ] || fail "-purge goes with -uninstall"
+	[ -n "$removing" ] || [ -z "$purging" ] || fail "-purge goes with -uninstall"
+	if [ -n "$bare" ] && [ -z "$removing" ]; then
+		if [ -n "$zone$reality$cdn$quic$xhttp$ssh$acme$le$listen$tlslisten$resolvers" ]; then
+			fail "-bare makes a server with no way in: add its ways in NovraPanel, not here"
+		fi
+		[ -z "$userset" ] || fail "-bare makes a server with no user: add the users in NovraPanel"
+		[ -n "$panel" ] || panel=8090
+		tls=
+	fi
+	if [ -z "$removing$bare" ]; then
 		[ -n "$tls$zone$reality$cdn$quic$xhttp$ssh" ] || fail "with -no-tls a server needs another way in: -zone, -reality, -cdn, -quic, -xhttp or -ssh (-help says more)"
 		[ -z "$acme" ] || [ -n "$name" ] || fail "-acme needs -name, the name Let's Encrypt is to check"
 		[ -z "$acme" ] || [ -z "$le" ] || fail "-acme or -le, not both"
@@ -515,7 +562,7 @@ main() {
 	# A server set up before the configuration file: its zone, from its
 	# unit, and its key, which the links given out then hold.
 	before=
-	if [ ! -e "$CONFIG" ] && [ -e "$KEY" ]; then
+	if [ ! -e "$CONFIG" ] && [ -e "$KEY" ] && [ -z "$bare" ]; then
 		before=yes
 		if [ -z "$zone" ] && [ -e "$UNIT" ]; then
 			zone=$(sed -n 's/^ExecStart=.* -zone \([^ ]*\).*/\1/p' "$UNIT" | head -n 1)
@@ -549,7 +596,7 @@ main() {
 				fail "a resolver of this machine has port 53 on loopback, and the machine's own address could not be found; give the address to answer on with -listen"
 			fi
 		fi
-		if [ -n "$tls$reality$quic$xhttp$ssh" ] && [ -z "$name" ] && [ -z "$address" ]; then
+		if [ -n "$tls$reality$quic$xhttp$ssh$bare" ] && [ -z "$name" ] && [ -z "$address" ]; then
 			fail "this machine's address could not be found, which the links need; give the server's name with -name"
 		fi
 		# Each way on its port where nothing has it, and on another, free,
@@ -675,7 +722,15 @@ main() {
 	# The configuration, the first time: checked whole before anything
 	# running is touched, as init writes nothing it would not run.
 	made=
-	if [ ! -e "$CONFIG" ]; then
+	if [ ! -e "$CONFIG" ] && [ -n "$bare" ]; then
+		set -- init -config "$CONFIG" -bare -api "$apilisten" -address "${name:-$address}"
+		# shellcheck disable=SC2086 # what follows -- is several arguments
+		"$BIN.new" "$@" $extra > "$work/init" 2> "$work/init-errors" || {
+			cat "$work/init-errors" >&2
+			fail "the configuration could not be written (what novra-server said is above)"
+		}
+		made=yes
+	elif [ ! -e "$CONFIG" ]; then
 		set -- init -config "$CONFIG" -user "$first" -api "$apilisten"
 		[ -z "$certfile" ] || set -- "$@" -certificate "$certfile" -certificate-key "$DIR/certs/$lefor/key.pem"
 		if [ -n "$zone" ]; then
@@ -709,8 +764,9 @@ main() {
 			fail "the configuration could not be written (what novra-server said is above)"
 		}
 		made=yes
-	elif [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra$reality$cdn$quic$xhttp$ssh" ] || [ -z "$tls" ] || [ "$first" != user1 ]; then
+	elif [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra$reality$cdn$quic$xhttp$ssh$bare" ] || [ -z "$tls" ] || [ "$first" != user1 ]; then
 		say "The configuration $CONFIG is kept; what shapes it is used the first time only."
+		[ -z "$bare" ] || say "To start from nothing, for the panel: install.sh -uninstall -purge, and then this again."
 	fi
 	chown "$RUNAS:$RUNAS" "$CONFIG"
 	chmod 0600 "$CONFIG"
@@ -812,6 +868,17 @@ EOF
 		fi
 		systemctl disable --now "$SERVICE" > /dev/null 2>&1 || true
 		fail "novra-server did not stay up; what it said is above"
+	fi
+
+	# Every way in serving: one that cannot listen does not stop the
+	# others, and is said here.
+	if "$BIN" ways check -config "$CONFIG" > "$work/check" 2>&1; then
+		:
+	elif grep -q 'cannot listen' "$work/check"; then
+		say
+		say "Some ways in cannot listen; the others are served, and these are tried again"
+		say "every 30 s. Give them another port (novra-server ways port N PORT), or free theirs:"
+		grep 'cannot listen:' "$work/check" | sed 's/^/  /'
 	fi
 
 	# What the configuration says, as it now is.
@@ -935,7 +1002,9 @@ EOF
 		say
 		step=$((step + 1))
 	fi
-	if [ -n "$made" ]; then
+	if [ -n "$bare" ]; then
+		:
+	elif [ -n "$made" ]; then
 		say "$step. Give $first this link. They paste it into the app, or scan the"
 		say "   code with it:"
 		say
@@ -954,13 +1023,18 @@ EOF
 		say "   A user's link, and its code:  novra-server user show NAME -qr"
 		say
 	fi
-	step=$((step + 1))
+	[ -n "$bare" ] || step=$((step + 1))
 	if [ -n "$panel" ]; then
 		say "$step. In NovraPanel, add this server with this line. It holds the key to"
 		say "   the server's users: keep it to yourself."
 		say
 		sed 's/^/     /' "$work/panel"
 		say
+		if [ -n "$bare" ]; then
+			say "   It has no way in and no user yet: add them in the panel (Ways, Users);"
+			say "   they serve at once. Open each way's port to this machine as you add it."
+			say
+		fi
 	fi
 	say "The menu (users, ways, routing, certificates, the panel):  novra-server"
 	say "More users:      novra-server user add NAME -quota 50GB -days 30"

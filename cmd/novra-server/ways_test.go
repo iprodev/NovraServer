@@ -11,6 +11,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"path/filepath"
 	"strings"
@@ -146,7 +147,7 @@ func TestWays(t *testing.T) {
 	if status != 0 || !strings.Contains(out, "tcp :443") || !strings.Contains(out, "udp :443") {
 		t.Fatalf("ways: %d %s %s", status, out, stderr)
 	}
-	port := freePort("tcp", 0)
+	port := server.FreePort("tcp", 0)
 	if status, out, stderr := execute("ways", "port", "tls", fmt.Sprint(port), "-config", config); status != 0 || !strings.Contains(out, "give them theirs again") {
 		t.Fatalf("ways port: %d %s %s", status, out, stderr)
 	}
@@ -227,8 +228,8 @@ func TestRoutingCommands(t *testing.T) {
 // takes it at once.
 func TestRoutingThroughTheAPI(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "config.json")
-	api := fmt.Sprintf("127.0.0.1:%d", freePort("tcp", 0))
-	tlsPort := freePort("tcp", 0)
+	api := fmt.Sprintf("127.0.0.1:%d", server.FreePort("tcp", 0))
+	tlsPort := server.FreePort("tcp", 0)
 	if status, _, stderr := execute("init", "-config", config, "-address", fmt.Sprintf("127.0.0.1:%d", tlsPort), "-tls-listen", fmt.Sprintf("127.0.0.1:%d", tlsPort), "-api", api); status != 0 {
 		t.Fatalf("init: %d %s", status, stderr)
 	}
@@ -260,7 +261,7 @@ func TestUseCertificate(t *testing.T) {
 	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-xhttp", "-cdn-host", "cdn.example.com", "-quic"); status != 0 {
 		t.Fatalf("init: %d %s", status, stderr)
 	}
-	execute("panel", "-config", config, "-listen", fmt.Sprint(freePort("tcp", 0)))
+	execute("panel", "-config", config, "-listen", fmt.Sprint(server.FreePort("tcp", 0)))
 	c := certs.Certificate{Name: "novra.example", CertFile: "/etc/novra-server/certs/novra.example/cert.pem", KeyFile: "/etc/novra-server/certs/novra.example/key.pem"}
 	var out strings.Builder
 	if err := useCertificate(config, c, "all", &out); err != nil {
@@ -329,5 +330,78 @@ func TestMenu(t *testing.T) {
 	}
 	if len(ran) != 0 {
 		t.Errorf("ran %v without systemd", ran)
+	}
+}
+
+// A server with no way in and no user: its ways are added through its
+// API, and serve at once; a user added before has a link once there is a
+// way.
+func TestABareServer(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	if status, _, _ := execute("init", "-bare", "-config", config, "-api", "127.0.0.1:1"); status != 2 {
+		t.Error("-bare with no address")
+	}
+	if status, _, _ := execute("init", "-bare", "-config", config, "-address", "127.0.0.1", "-quic"); status != 2 {
+		t.Error("-bare with a way")
+	}
+	if status, _, _ := execute("init", "-bare", "-config", config, "-address", "127.0.0.1", "-api", "off"); status != 2 {
+		t.Error("-bare with no API")
+	}
+	api := fmt.Sprintf("127.0.0.1:%d", server.FreePort("tcp", 0))
+	if status, out, stderr := execute("init", "-bare", "-config", config, "-address", "127.0.0.1", "-api", api); status != 0 || !strings.Contains(out, "no way in") {
+		t.Fatalf("init -bare: %d %s %s", status, out, stderr)
+	}
+	f, err := server.ReadFile(config)
+	if err != nil || len(f.Inbounds) != 0 || len(f.Users) != 0 || f.Address != "127.0.0.1" || f.API == nil {
+		t.Fatalf("the bare file: %+v %v", f, err)
+	}
+	s, err := server.Open(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		if c, _ := runningAPI(ctx, config, s.File()); c != nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("the API did not answer")
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	if status, out, _ := execute("ways", "-config", config); status != 0 || !strings.Contains(out, "No way in yet") {
+		t.Fatalf("ways of a bare server: %d %s", status, out)
+	}
+	if status, out, stderr := execute("user", "add", "bob", "-config", config); status != 0 || !strings.Contains(out, "none yet") {
+		t.Fatalf("a user before a way: %d %s %s", status, out, stderr)
+	}
+	port := server.FreePort("tcp", 0)
+	status, out, stderr := execute("ways", "add", "tls", "-port", fmt.Sprint(port), "-config", config)
+	if status != 0 || !strings.Contains(out, "takes effect now") {
+		t.Fatalf("ways add through the API: %d %s %s", status, out, stderr)
+	}
+	if c, err := net.DialTimeout("tcp", fmt.Sprintf("127.0.0.1:%d", port), time.Second); err != nil {
+		t.Fatalf("the way added does not listen: %v", err)
+	} else {
+		c.Close()
+	}
+	if status, out, _ := execute("ways", "check", "-config", config); status != 0 {
+		t.Fatalf("ways check: %d %s", status, out)
+	}
+	if status, out, _ := execute("user", "show", "bob", "-config", config); status != 0 || !strings.Contains(out, "novra://") {
+		t.Fatalf("bob's link once there is a way: %d %s", status, out)
+	}
+	if status, out, _ := execute("ways", "-config", config); status != 0 || !strings.Contains(out, "serving") {
+		t.Fatalf("ways: %d %s", status, out)
+	}
+	if status, out, stderr := execute("ways", "add", "ssh", "-config", config); status != 0 || !strings.Contains(out, "Added ssh") {
+		t.Fatalf("ways add ssh: %d %s %s", status, out, stderr)
+	}
+	if status, out, stderr := execute("ways", "del", "2", "-config", config); status != 0 || !strings.Contains(out, "Removed way 2") {
+		t.Fatalf("ways del: %d %s %s", status, out, stderr)
 	}
 }
