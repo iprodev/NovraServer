@@ -405,6 +405,10 @@ func cdnSteps(v server.WayView) string {
 	if v.Port != usual {
 		fmt.Fprintf(&b, "  Rules > Origin Rules: hostname %s, destination port %d.\n", v.Host, v.Port)
 	}
-	fmt.Fprintf(&b, "  Then https://%s in a browser shows a page, not an error.", v.Host)
+	fmt.Fprintf(&b, "  Then https://%s in a browser, with no port, shows a page, not an error", v.Host)
+	if ssl == "Flexible" {
+		b.WriteString(" (Flexible holds on 443 alone: on another port Cloudflare uses Full)")
+	}
+	b.WriteString(".")
 	return b.String()
 }
