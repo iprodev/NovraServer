@@ -424,10 +424,33 @@ func TestInstaller(t *testing.T) {
 	has("the installer", complaints, `unknown mode "nonsense"`, "the configuration could not be written")
 	nothingLeft("with a configuration that cannot be written")
 
+	// A way that cannot listen does not keep the server from starting:
+	// the others are served, and the installer names it.
+	t.Log("— a first server with a way that cannot listen")
+	out, complaints, err = install(append(append(fromFile, "-listen", "192.0.2.1:53"), narrowed...)...)
+	if err != nil {
+		t.Fatalf("a server with a way that cannot listen was not installed: %v\n%s\n%s", err, out, complaints)
+	}
+	has("the installer", out, "Some ways in cannot listen", "dns on udp 192.0.2.1:53", "It answers TLS on :"+tlsPort+".")
+	running()
+	if _, complaints, err := install("-uninstall", "-purge"); err != nil {
+		t.Fatalf("removing: %v %s", err, complaints)
+	}
+
 	// A server that cannot start, on a machine that has none: the
 	// installer says so, and leaves nothing that goes on trying.
 	t.Log("— a first server that does not start")
-	out, complaints, err = install(append(append(fromFile, "-listen", "192.0.2.1:53"), narrowed...)...)
+	failing := filepath.Join(b.dir, "server-that-fails")
+	if err := os.WriteFile(failing, []byte("#!/bin/sh\ncase \"$1\" in\nrun) echo 'it does not start' >&2; exit 1 ;;\n*) exec "+server+" \"$@\" ;;\nesac\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	failsFrom := append([]string{}, fromFile...)
+	for i := range failsFrom {
+		if failsFrom[i] == server {
+			failsFrom[i] = failing
+		}
+	}
+	out, complaints, err = install(append(failsFrom, narrowed...)...)
 	if err == nil {
 		t.Fatalf("a server that cannot start was installed:\n%s", out)
 	}
