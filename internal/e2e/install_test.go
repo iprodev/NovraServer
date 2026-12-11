@@ -286,6 +286,16 @@ func TestInstaller(t *testing.T) {
 		held.Close()
 	}
 	t.Logf("this machine is %s; the server should answer DNS on %s", address, wantListen)
+	// Some machines have TCP port 443 taken already (a runner's own proxy,
+	// on a loopback address): there the ways take other ports from the
+	// start, as they would beside a website.
+	tlsPort, realityPort := "443", "8443"
+	if ln, err := net.Listen("tcp4", ":443"); err != nil {
+		tlsPort, realityPort = "8443", "2087"
+		t.Logf("TCP port 443 is taken here already: TLS should answer on %s, reality on %s", tlsPort, realityPort)
+	} else {
+		ln.Close()
+	}
 
 	// What the server is given beside its ways in: it may connect to this
 	// machine, where the test's destinations are, and only to the ports
@@ -369,25 +379,31 @@ func TestInstaller(t *testing.T) {
 	// Something else has port 443, as a website would: TLS takes another
 	// port, says so, and the website is left alone.
 	t.Log("— a machine where something else has port 443")
-	web, err := net.Listen("tcp4", ":443")
-	if err != nil {
-		t.Fatal(err)
+	var web net.Listener
+	if tlsPort == "443" {
+		if web, err = net.Listen("tcp4", ":443"); err != nil {
+			t.Fatal(err)
+		}
 	}
 	out, complaints, err = install(append(fromFile, narrowed...)...)
 	if err != nil {
-		web.Close()
+		if web != nil {
+			web.Close()
+		}
 		t.Fatalf("beside another server on port 443: %v\n%s\n%s", err, out, complaints)
 	}
 	has("the installer", out, "TCP port 443 is taken here", "TLS answers on port 8443 instead", "It answers TLS on :8443.", "TCP port 8443")
 	if got := userLink("hemn"); !strings.Contains(sh("cat "+installedConfig), `"listen": ":8443"`) || got == "" {
 		t.Errorf("the TLS way is not on 8443:\n%s", sh("cat "+installedConfig))
 	}
-	if conn, err := net.DialTimeout("tcp", "127.0.0.1:443", 2*time.Second); err == nil {
-		conn.Close() // the other server still has it
-	} else {
-		t.Errorf("the other server lost port 443: %v", err)
+	if web != nil {
+		if conn, err := net.DialTimeout("tcp", "127.0.0.1:443", 2*time.Second); err == nil {
+			conn.Close() // the other server still has it
+		} else {
+			t.Errorf("the other server lost port 443: %v", err)
+		}
+		web.Close()
 	}
-	web.Close()
 	if _, complaints, err := install("-uninstall", "-purge"); err != nil {
 		t.Fatalf("removing: %v %s", err, complaints)
 	}
@@ -430,9 +446,9 @@ func TestInstaller(t *testing.T) {
 	t.Logf("\n%s", out)
 	has("the installer", out,
 		"It runs as the service novra-server, from "+installedConfig+".",
-		"It answers TLS on :443.",
+		"It answers TLS on :"+tlsPort+".",
 		"It answers DNS for the zone "+zone+" on "+wantListen+".",
-		"Open TCP port 443, and port 53 for UDP and for TCP",
+		"Open TCP port "+tlsPort+", and port 53 for UDP and for TCP",
 		"     ns-t.example.com.  A    "+address+"\n",
 		"     t.example.com.     NS   ns-t.example.com.\n",
 		"Give hemn this link.",
@@ -743,13 +759,13 @@ func TestInstaller(t *testing.T) {
 	}
 	t.Logf("\n%s", out)
 	has("the installer", out,
-		"It answers TLS on :443.",
-		"It answers reality on :8443.",
+		"It answers TLS on :"+tlsPort+".",
+		"It answers reality on :"+realityPort+".",
 		"It answers the CDN for "+cdnName+" on :80.",
 		"It answers QUIC on UDP :443 and on UDP "+hops+".",
 		"It answers XHTTP on :2053.",
 		"It answers SSH on :2222.",
-		"TCP port 8443", "TCP port 80", "UDP port 443 and UDP ports "+hops, "TCP port 2053", "TCP port 2222",
+		"TCP port "+realityPort, "TCP port 80", "UDP port 443 and UDP ports "+hops, "TCP port 2053", "TCP port 2222",
 		"At Cloudflare",
 		"Give hemn this link.")
 	link = linkOf(out)
@@ -791,7 +807,7 @@ func TestInstaller(t *testing.T) {
 		downloaded <- download{got, err}
 	}()
 	time.Sleep(3 * time.Second)
-	drop := []string{"OUTPUT", "-p", "tcp", "-d", address, "--dport", "443", "-j", "DROP"}
+	drop := []string{"OUTPUT", "-p", "tcp", "-d", address, "--dport", tlsPort, "-j", "DROP"}
 	if out, err := exec.Command("iptables", append([]string{"-I"}, drop...)...).CombinedOutput(); err != nil {
 		t.Fatalf("iptables: %v %s", err, out)
 	}
@@ -822,7 +838,7 @@ func TestInstaller(t *testing.T) {
 
 	// Someone who is not the server's client, as a censor that probes,
 	// gets the real site, with its own certificate.
-	probe2, err := tls.DialWithDialer(&net.Dialer{Timeout: 20 * time.Second}, "tcp", net.JoinHostPort(address, "8443"), &tls.Config{ServerName: siteName})
+	probe2, err := tls.DialWithDialer(&net.Dialer{Timeout: 20 * time.Second}, "tcp", net.JoinHostPort(address, realityPort), &tls.Config{ServerName: siteName})
 	if err != nil {
 		t.Errorf("reality did not show a stranger the real site %s: %v", site, err)
 	} else {
