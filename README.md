@@ -292,8 +292,11 @@ installer runs) and read by `novra-server run`:
   Encrypt, for the name), or a file with `certificate_key`. Whoever
   connects without a user's handshake gets the `decoy`: a web server, as
   `host:port`, or else a plain page of the server's own. A DNS way has its
-  zone and the resolvers its links name; `record` (`txt` or `aaaa`) and
-  `stealth` shape its links.
+  zone and the resolvers its links name; `record` (`txt`, `aaaa` or `a`)
+  and `stealth` shape its links. The server answers in whichever of the
+  three each query asks for, whatever `record` says: the app asks each
+  resolver in the roomiest type it lets through, unless its user chose
+  one.
 - `keyless` lets in clients without a user key: links made before users
   existed. Their traffic is counted as `keyless`.
 - `exit` is what is done with each connection (below).

@@ -137,7 +137,7 @@ const usage = `usage:
   novra-server run -zone ZONE -key FILE [-listen :53] [-mode relay|pipe]
                    [-upstream HOST:PORT] [-allow-ports 80,443] [-allow-private] [-v]
   novra-server link -zone ZONE (-key FILE | -pubkey HEX) -resolver ADDR [-resolver ADDR...]
-                    [-exit relay|socks5] [-name NAME] [-stealth] [-record txt|aaaa]
+                    [-exit relay|socks5] [-name NAME] [-stealth] [-record txt|aaaa|a]
       a resolver is an IP address for DNS over UDP, or tcp://IP, tls://IP,
       tls://NAME#IP, https://IP/PATH or https://NAME/PATH#IP
 `
