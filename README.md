@@ -156,7 +156,9 @@ for example, gets the real site, its certificate and its pages, passed on
 from the site itself; pick a large site that is reachable from the censored
 network and served over TLS 1.3. With `-cdn`, the clients connect to the
 CDN, which carries WebSockets to the machine: at Cloudflare, an `A` record
-for NAME with the machine's address, proxied, SSL/TLS set to Flexible and
+for NAME with the machine's address, proxied, SSL/TLS set to Flexible for
+that name (a Configuration Rule, so the rest of the domain keeps its own;
+with Full, Cloudflare comes to port 443 and fails with error 525) and
 WebSockets on, as the installer says (where port 80 here is taken, an
 Origin Rule sends the name to the port the way has). With `-quic`, open the
 UDP ports too. With `-xhttp`, the session goes over HTTP/2 requests: one

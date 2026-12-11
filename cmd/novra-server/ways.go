@@ -205,7 +205,13 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		return done(fmt.Sprintf("Added %s on %s. Open the port to this machine.", v.Type, strings.Join(v.Sockets, ", ")))
+		if err := done(fmt.Sprintf("Added %s on %s. Open the port to this machine.", v.Type, strings.Join(v.Sockets, ", "))); err != nil {
+			return err
+		}
+		if v.Type == server.InboundCDN || v.Type == server.InboundXHTTP && v.Host != "" {
+			_, err = fmt.Fprintln(stdout, cdnSteps(v))
+		}
+		return err
 	case "address":
 		if flags.NArg() == 0 {
 			f, err := server.ReadFile(*config)
@@ -378,4 +384,27 @@ func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
 		return req, cli.Bad("nothing to change: give what to change, as -address vpn.example.org")
 	}
 	return req, nil
+}
+
+// cdnSteps says what Cloudflare needs for a way it reaches: clients come
+// to it on 443, and it must come on to the way's port, speaking what the
+// way speaks.
+func cdnSteps(v server.WayView) string {
+	ssl, usual := "Flexible", 80
+	if v.Certificate != "" {
+		ssl, usual = "Full", 443
+	}
+	var b strings.Builder
+	fmt.Fprintf(&b, "At Cloudflare:\n")
+	fmt.Fprintf(&b, "  DNS: %s to this machine's address, proxied.\n", v.Host)
+	fmt.Fprintf(&b, "  Rules > Configuration Rules: hostname %s, SSL %s", v.Host, ssl)
+	if ssl == "Flexible" {
+		b.WriteString(" (with Full it comes to port 443 and fails with error 525)")
+	}
+	b.WriteString(".\n")
+	if v.Port != usual {
+		fmt.Fprintf(&b, "  Rules > Origin Rules: hostname %s, destination port %d.\n", v.Host, v.Port)
+	}
+	fmt.Fprintf(&b, "  Then https://%s in a browser shows a page, not an error.", v.Host)
+	return b.String()
 }
