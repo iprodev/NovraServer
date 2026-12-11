@@ -95,6 +95,7 @@ t.example.com.      NS   ns-t.example.com.
 | `-quic` | راه QUIC، روی پورت UDP ۴۴۳ |
 | `-quic-ports A-B` | راه QUIC روی پورت‌های UDP از A تا B هم، که کلاینت بینشان جابه‌جا می‌شود |
 | `-quic-obfs` | بسته‌های راه QUIC با رمزی که در لینک است به‌هم‌ریخته می‌شوند |
+| `-panel PORT` | رابط مدیریت روی HTTPS و پورت TCP PORT، برای [NovraPanel](#novrapanel)؛ خطی را که به پنل داده می‌شود چاپ می‌کند |
 | `-user NAME` | اولین مشتری (اگر داده نشود `user1`) |
 | `-resolver ADDR` | resolver برای لینک‌های راه DNS؛ چند بار هم می‌شود داد (اگر داده نشود `8.8.8.8` و `1.1.1.1`) |
 | `-version vX.Y.Z` | نسخه‌ای که نصب شود، اگر تازه‌ترین نه |

@@ -87,6 +87,7 @@ in, so that the links given out then keep working, and adds a first user.
 | `-quic`           | a way in over QUIC, on UDP port 443                                 |
 | `-quic-ports A-B` | the QUIC way on UDP ports A to B as well, which the client hops between |
 | `-quic-obfs`      | the QUIC way's packets scrambled with a password the link carries   |
+| `-panel PORT`     | the management API over HTTPS on TCP port PORT, for [NovraPanel](#novrapanel); prints the line to give the panel |
 | `-user NAME`      | the first user (`user1` if not given)                               |
 | `-resolver ADDR`  | a resolver for the DNS way's links; may be given more than once (`8.8.8.8` and `1.1.1.1` if not given) |
 | `-version vX.Y.Z` | the release to install, if not the latest                           |
