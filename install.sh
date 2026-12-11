@@ -68,6 +68,10 @@ again, it keeps the key, the configuration and the users.
                     clients move between
   -quic-obfs        the QUIC way's packets scrambled with a password, so
                     that they do not look like QUIC
+  -panel PORT       let NovraPanel manage this server: its management API
+                    over HTTPS on TCP port PORT (8090, say), and a line to
+                    paste into the panel, printed at the end; also on a
+                    server installed before
   -- ARGUMENTS      more for \`novra-server init\`, for example
                     -allow-ports 80,443
 
@@ -148,6 +152,7 @@ main() {
 	quic=
 	quicports=
 	quicobfs=
+	panel=
 	resolvers=
 	extra=
 	removing=
@@ -155,7 +160,7 @@ main() {
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
-		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver | -reality | -cdn | -quic-ports)
+		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver | -reality | -cdn | -quic-ports | -panel)
 			[ $# -ge 2 ] || fail "$1 needs a value"
 			case "$1" in
 			-zone) zone=$2 ;;
@@ -168,6 +173,7 @@ main() {
 			-tls-listen) tlslisten=$2 ;;
 			-reality) reality=$2 ;;
 			-cdn) cdn=$2 ;;
+			-panel) panel=$2 ;;
 			-quic-ports)
 				quic=yes
 				quicports=$2
@@ -231,6 +237,10 @@ main() {
 	plain "the real site" "$reality"
 	plain "the CDN's name" "$cdn"
 	plain "the QUIC ports" "$quicports"
+	case $panel in
+		'' | [1-9] | [1-9][0-9] | [1-9][0-9][0-9] | [1-9][0-9][0-9][0-9] | [1-5][0-9][0-9][0-9][0-9] | 6[0-4][0-9][0-9][0-9] | 65[0-4][0-9][0-9] | 655[0-2][0-9] | 6553[0-5]) ;;
+		*) fail "-panel needs a TCP port, such as 8090" ;;
+	esac
 	case $quicports in
 		'' | [0-9]*-[0-9]*) ;;
 		*) fail "-quic-ports needs a range of ports, such as 20000-20100" ;;
@@ -421,7 +431,18 @@ main() {
 	fi
 	chown "$RUNAS:$RUNAS" "$CONFIG"
 	chmod 0600 "$CONFIG"
-	for f in "$KEY" "$DIR/tls.crt" "$DIR/tls.key"; do
+
+	# For NovraPanel: the API over HTTPS on the port asked for, and the line
+	# the panel is given. The machine's address is said where the
+	# configuration names none.
+	if [ -n "$panel" ]; then
+		"$BIN.new" panel -config "$CONFIG" -listen "$panel" > "$work/panel" 2> "$work/panel-errors" ||
+			{ [ -n "$address" ] && "$BIN.new" panel -config "$CONFIG" -listen "$panel" -address "$address" > "$work/panel" 2> "$work/panel-errors"; } || {
+			cat "$work/panel-errors" >&2
+			fail "the management API could not be made ready for the panel (what novra-server said is above)"
+		}
+	fi
+	for f in "$KEY" "$DIR/tls.crt" "$DIR/tls.key" "$DIR/api.crt" "$DIR/api.key"; do
 		if [ -e "$f" ]; then
 			chown "root:$RUNAS" "$f"
 			chmod 0640 "$f"
@@ -559,6 +580,7 @@ EOF
 	[ -z "$realityat" ] || ports="${ports:+$ports, }TCP port ${realityat##*:}"
 	[ -z "$cdnat" ] || ports="${ports:+$ports, }TCP port ${cdnat##*:}"
 	[ -z "$quicat" ] || ports="${ports:+$ports, }UDP port ${quicat##*:}${quichop:+ and UDP ports $quichop}"
+	[ -z "$panel" ] || ports="${ports:+$ports, }TCP port $panel (for the panel alone, if you can)"
 	[ -z "$dnsat" ] || ports="${ports:+$ports, and }port 53 for UDP and for TCP"
 	say "1. Open $ports to this machine: in its own firewall"
 	say "   if it has one, and at the provider if that filters."
@@ -569,6 +591,7 @@ EOF
 		[ -z "$cdnat" ] || say "     ufw allow ${cdnat##*:}/tcp"
 		[ -z "$quicat" ] || say "     ufw allow ${quicat##*:}/udp"
 		[ -z "$quichop" ] || say "     ufw allow $(printf %s "$quichop" | tr - :)/udp"
+		[ -z "$panel" ] || say "     ufw allow $panel/tcp"
 		[ -z "$dnsat" ] || say "     ufw allow 53"
 	elif systemctl is-active --quiet firewalld 2> /dev/null; then
 		say "   This machine's firewall is firewalld:"
@@ -577,6 +600,7 @@ EOF
 		[ -z "$cdnat" ] || say "     firewall-cmd --permanent --add-port=${cdnat##*:}/tcp"
 		[ -z "$quicat" ] || say "     firewall-cmd --permanent --add-port=${quicat##*:}/udp"
 		[ -z "$quichop" ] || say "     firewall-cmd --permanent --add-port=$quichop/udp"
+		[ -z "$panel" ] || say "     firewall-cmd --permanent --add-port=$panel/tcp"
 		[ -z "$dnsat" ] || say "     firewall-cmd --permanent --add-service=dns"
 		say "     firewall-cmd --reload"
 	fi
@@ -626,6 +650,14 @@ EOF
 		"$BIN" user list -config "$CONFIG" | sed 's/^/     /'
 		say
 		say "   A user's link, and its code:  novra-server user show NAME -qr"
+		say
+	fi
+	step=$((step + 1))
+	if [ -n "$panel" ]; then
+		say "$step. In NovraPanel, add this server with this line. It holds the key to"
+		say "   the server's users: keep it to yourself."
+		say
+		sed 's/^/     /' "$work/panel"
 		say
 	fi
 	say "More users:      novra-server user add NAME -quota 50GB -days 30"

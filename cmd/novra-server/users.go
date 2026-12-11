@@ -12,6 +12,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"text/tabwriter"
@@ -40,14 +41,25 @@ func usersFor(ctx context.Context, path string, note io.Writer) (users, error) {
 	}
 	if f.API != nil {
 		c := &apiClient{base: apiBase(f.API.Listen), token: f.API.Token, http: &http.Client{Timeout: 30 * time.Second}}
-		actx, cancel := context.WithTimeout(ctx, 3*time.Second)
-		err := c.do(actx, http.MethodGet, "/api/status", nil, nil)
-		cancel()
-		if err == nil {
-			return c, nil
+		if f.API.TLS {
+			// Over HTTPS, its certificate checked by its pin; where the
+			// certificate cannot be read, the file is changed instead.
+			if pin, err := certPin(filepath.Join(filepath.Dir(path), server.APICertFile)); err == nil {
+				c.base, c.http = "https"+strings.TrimPrefix(c.base, "http"), pinnedClient(pin, 30*time.Second)
+			} else {
+				c = nil
+			}
 		}
-		if !errors.Is(err, errNotRunning) {
-			return nil, err
+		if c != nil {
+			actx, cancel := context.WithTimeout(ctx, 3*time.Second)
+			err := c.do(actx, http.MethodGet, "/api/status", nil, nil)
+			cancel()
+			if err == nil {
+				return c, nil
+			}
+			if !errors.Is(err, errNotRunning) {
+				return nil, err
+			}
 		}
 	}
 	s, err := server.Open(path, nil)

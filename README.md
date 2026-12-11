@@ -225,6 +225,26 @@ what a panel can be built on.
 
 A failure is `{"error": "…"}`, with 400, 401, 404 or 409.
 
+### NovraPanel
+
+[NovraPanel](https://github.com/iprodev/NovraPanel) manages the users of
+several servers from one web page. For it to reach a server, the API has to
+listen where the panel can reach it, over HTTPS:
+
+```sh
+sudo novra-server panel -listen 8090
+sudo systemctl restart novra-server
+```
+
+`panel` puts the API on every address, on port 8090, with `"tls": true`
+and a certificate the server makes for itself (`api.crt`, `api.key`), and
+prints one line, `novra-api://HOST:8090/?pin=…&token=…`, to paste into the
+panel. The panel checks the server's certificate by its pin, and the token
+lets it change users: keep the line to yourself, and open the port to the
+panel's machine alone if you can. Run `novra-server panel` again to see the
+line; `novra-server panel -off` puts the API back on the loopback with a new
+token. The installer does all of it with `-panel 8090`.
+
 ## Running it by hand
 
 On a machine without systemd, or to run the server your own way:

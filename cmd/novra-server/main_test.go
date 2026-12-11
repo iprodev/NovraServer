@@ -5,10 +5,15 @@ package main
 import (
 	"bytes"
 	"context"
+	"net"
+	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/iprodev/novracore/server"
 )
@@ -259,5 +264,85 @@ func TestInitEveryWay(t *testing.T) {
 		if status, _, _ := execute(append([]string{"init", "-config", path, "-api", "off"}, args...)...); status == 0 {
 			t.Errorf("%s: init took it", name)
 		}
+	}
+}
+
+// panel lets a panel manage the server: the API on every address, over
+// HTTPS, and a line the panel reads; the running server answers as the
+// line says, users are changed through it, and -off takes it back.
+func TestPanel(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.json")
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	port := strconv.Itoa(ln.Addr().(*net.TCPAddr).Port)
+	ln.Close()
+	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-tls-listen", "127.0.0.1:0",
+		"-user", "hemn", "-state", filepath.Join(dir, "state.json"), "-api", "127.0.0.1:"+port); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	status, out, stderr := execute("panel", "-config", config)
+	if status != 0 || !strings.Contains(stderr, "Restart the server") {
+		t.Fatalf("panel: %d %s %s", status, out, stderr)
+	}
+	u, err := url.Parse(strings.TrimSpace(out))
+	if err != nil || u.Scheme != PanelScheme || u.Host != "203.0.113.7:"+port {
+		t.Fatalf("the line: %q %v", out, err)
+	}
+	token, pin := u.Query().Get("token"), u.Query().Get("pin")
+	f, err := server.ReadFile(config)
+	if err != nil || !f.API.TLS || f.API.Listen != ":"+port || f.API.Token != token || len(pin) != 64 {
+		t.Fatalf("the file: %+v %v", f.API, err)
+	}
+	for _, name := range []string{server.APICertFile, server.APIKeyFile} {
+		if info, err := os.Stat(filepath.Join(dir, name)); err != nil || info.Mode().Perm() != 0o600 {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+
+	s, err := server.Open(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	c := &apiClient{base: "https://127.0.0.1:" + port, token: token, http: pinnedClient(pin, 5*time.Second)}
+	var st server.StatusView
+	for deadline := time.Now().Add(5 * time.Second); ; time.Sleep(50 * time.Millisecond) {
+		if err = c.do(context.Background(), http.MethodGet, "/api/status", nil, &st); err == nil || time.Now().After(deadline) {
+			break
+		}
+	}
+	if err != nil || st.Users != 1 || st.Since.IsZero() {
+		t.Fatalf("the API as the panel reaches it: %+v %v", st, err)
+	}
+	if err := (&apiClient{base: c.base, token: token, http: pinnedClient(strings.Repeat("ab", 32), 5*time.Second)}).do(context.Background(), http.MethodGet, "/api/status", nil, nil); err == nil {
+		t.Error("another pin was let in")
+	}
+	// Run again, nothing changes and the server is found to answer.
+	if status, again, stderr := execute("panel", "-config", config); status != 0 || again != out || stderr != "" {
+		t.Errorf("panel again: %d %q %q", status, again, stderr)
+	}
+	// The user command goes through the API over HTTPS: the running
+	// server knows the new user at once.
+	if status, out, stderr := execute("user", "add", "ali", "-config", config); status != 0 || !strings.Contains(out, "added ali") {
+		t.Fatalf("user add: %d %s %s", status, out, stderr)
+	}
+	if err := c.do(context.Background(), http.MethodGet, "/api/status", nil, &st); err != nil || st.Users != 2 {
+		t.Errorf("after user add: %+v %v", st, err)
+	}
+
+	if status, out, _ := execute("panel", "-config", config, "-off"); status != 0 || !strings.Contains(out, "loopback") {
+		t.Errorf("panel -off: %d %s", status, out)
+	}
+	if f, err := server.ReadFile(config); err != nil || f.API.TLS || f.API.Listen != "127.0.0.1:"+port || f.API.Token == token {
+		t.Errorf("after -off: %+v %v", f.API, err)
+	}
+	if status, _, stderr := execute("panel", "-config", config, "-listen", "nope"); status != 2 {
+		t.Errorf("a bad -listen: %d %s", status, stderr)
 	}
 }

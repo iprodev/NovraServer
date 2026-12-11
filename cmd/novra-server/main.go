@@ -84,6 +84,12 @@ const usage = `usage:
   novra-server user del NAME
       the users and their links (with -qr, as a QR code too): through the
       running server where it answers, else in the file; each takes -config
+  novra-server panel [-config FILE] [-listen PORT|ADDR] [-address HOST] [-off]
+      let NovraPanel manage this server: the management API on every address
+      (on its port, or -listen), over HTTPS with a certificate of its own;
+      prints the line to paste into the panel (novra-api://...), which holds
+      the token: keep it to yourself. -off puts the API back on the loopback
+      with a new token. Restart the server after a change
   novra-server keygen -key FILE
       create a private key file and print its public key
   novra-server pubkey -key FILE
@@ -144,6 +150,8 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return initCmd(args, stdout)
 	case "user":
 		return userCmd(ctx, args, stdout, stderr)
+	case "panel":
+		return panelCmd(ctx, args, stdout, stderr)
 	case "help", "-h", "--help":
 		_, err := fmt.Fprint(stdout, usage)
 		return err
@@ -346,6 +354,7 @@ func runFile(ctx context.Context, path string, verbose bool, stderr io.Writer) e
 	if err != nil {
 		return err
 	}
+	s.SetVersion(version)
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)

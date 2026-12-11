@@ -502,6 +502,60 @@ func TestInstaller(t *testing.T) {
 	}
 	connects(link)
 
+	// A run with -panel: the management API over HTTPS on that port, with
+	// a certificate the server may read, and a line for NovraPanel, which
+	// reaches the server as the line says.
+	t.Log("— a panel")
+	out, complaints, err = install("-binary", server, "-panel", "8090")
+	if err != nil {
+		t.Fatalf("a run with -panel: %v\n%s\n%s", err, out, complaints)
+	}
+	has("the run with -panel", out, "TCP port 8090", "In NovraPanel, add this server with this line.")
+	found := regexp.MustCompile(`(?m)^\s+(novra-api://\S+)$`).FindStringSubmatch(out)
+	if found == nil {
+		t.Fatalf("no line for the panel:\n%s", out)
+	}
+	panelURL, err := url.Parse(found[1])
+	if err != nil || !strings.HasSuffix(panelURL.Host, ":8090") {
+		t.Fatalf("the panel's line %q: %v", found[1], err)
+	}
+	pin := panelURL.Query().Get("pin")
+	for _, path := range []string{installedDir + "/api.crt", installedDir + "/api.key"} {
+		info, err := os.Stat(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if owner := info.Sys().(*syscall.Stat_t); info.Mode().Perm() != 0o640 || owner.Uid != 0 || strconv.Itoa(int(owner.Gid)) != as.Gid {
+			t.Errorf("%s is %v of user %d and group %d", path, info.Mode().Perm(), owner.Uid, owner.Gid)
+		}
+	}
+	panelClient := &http.Client{Timeout: 10 * time.Second, Transport: &http.Transport{TLSClientConfig: &tls.Config{
+		InsecureSkipVerify: true, // the pin is checked
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			h := sha256.Sum256(cs.PeerCertificates[0].RawSubjectPublicKeyInfo)
+			if hex.EncodeToString(h[:]) != pin {
+				return fmt.Errorf("not the pinned certificate")
+			}
+			return nil
+		},
+	}}}
+	req, _ := http.NewRequest(http.MethodGet, "https://127.0.0.1:8090/api/users", nil)
+	req.Header.Set("Authorization", "Bearer "+panelURL.Query().Get("token"))
+	resp, err := panelClient.Do(req)
+	if err != nil {
+		t.Fatalf("the API, as the panel reaches it: %v", err)
+	}
+	body, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK || !strings.Contains(string(body), `"ali"`) || !strings.Contains(string(body), `"hemn"`) {
+		t.Errorf("the users, through the panel's way: %d %s", resp.StatusCode, body)
+	}
+	if list := b.must("user list", exec.Command(installedProgram, "user", "list")); !strings.Contains(list, "ali ") {
+		t.Errorf("the user command, with the API over HTTPS:\n%s", list)
+	}
+	running()
+	connects(link)
+
 	// A new one that does not start: the one that ran comes back.
 	t.Log("— a new server that does not start")
 	broken := filepath.Join(b.dir, "broken-server")
