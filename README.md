@@ -118,7 +118,9 @@ curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/insta
 ```
 
 Every way a server has goes into its links, and the app tries them in their
-order.
+order. When the way a client is on is cut, what it has open does not end:
+the server keeps the client's session for a few minutes, and the client takes
+it up again over the same way or another of the server's.
 
 What it puts on the machine is the program in `/usr/local/bin`, the key,
 the certificate and the configuration in `/etc/novra-server`, what users

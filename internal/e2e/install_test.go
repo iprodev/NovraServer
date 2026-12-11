@@ -15,12 +15,14 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/user"
 	"path/filepath"
 	"regexp"
 	"runtime"
+	"slices"
 	"strconv"
 	"strings"
 	"syscall"
@@ -684,6 +686,60 @@ func TestInstaller(t *testing.T) {
 	connects(onlyWay(t, link, "reality"))
 	connects(onlyWay(t, link, "quic"))
 
+	// A connection outlives its way: during a slow download over TLS, a
+	// censor drops every packet to TCP port 443, and says nothing; the
+	// client gives the way up, moves to QUIC, takes its session up there,
+	// and the download goes on to its last byte.
+	t.Log("— a download that outlives its way")
+	movesOver := onlyWay(t, link, "tls", "quic")
+	fetch, proxy, stop := b.connect(novra, movesOver, d)
+	d.carries(t, fetch, proxy)
+	said := b.last
+	big, bigSum := d.origin.URL+"/slow", sha256.Sum256(d.slowBody())
+	type download struct {
+		got []byte
+		err error
+	}
+	downloaded := make(chan download, 1)
+	go func() {
+		through := &http.Client{Timeout: 4 * time.Minute, Transport: &http.Transport{
+			Proxy: http.ProxyURL(&url.URL{Scheme: "socks5", Host: proxy}), DisableKeepAlives: true,
+		}}
+		resp, err := through.Get(big)
+		if err != nil {
+			downloaded <- download{err: err}
+			return
+		}
+		defer resp.Body.Close()
+		got, err := io.ReadAll(resp.Body)
+		downloaded <- download{got, err}
+	}()
+	time.Sleep(3 * time.Second)
+	drop := []string{"OUTPUT", "-p", "tcp", "-d", address, "--dport", "443", "-j", "DROP"}
+	if out, err := exec.Command("iptables", append([]string{"-I"}, drop...)...).CombinedOutput(); err != nil {
+		t.Fatalf("iptables: %v %s", err, out)
+	}
+	dropped := time.Now()
+	undrop := func() { exec.Command("iptables", append([]string{"-D"}, drop...)...).Run() }
+	t.Cleanup(undrop)
+	select {
+	case r := <-downloaded:
+		if r.err != nil {
+			t.Fatalf("the download did not outlive its way: %v after %d bytes", r.err, len(r.got))
+		}
+		if sha256.Sum256(r.got) != bigSum {
+			t.Fatalf("what came down is not what was sent: %d bytes", len(r.got))
+		}
+		t.Logf("%d MiB, the way under it dropped after 3 s, done %v after", len(r.got)>>20, time.Since(dropped).Round(time.Second))
+	case <-time.After(4 * time.Minute):
+		t.Fatal("the download did not end")
+	}
+	undrop()
+	if log := said.String(); !strings.Contains(log, "the session moved to this way") || !strings.Contains(log, "chain=\"relay > quic > direct\"") {
+		t.Errorf("the client did not say it moved to QUIC:\n%s", log)
+	}
+	stop()
+
 	// Someone who is not the server's client, as a censor that probes,
 	// gets the real site, with its own certificate.
 	probe2, err := tls.DialWithDialer(&net.Dialer{Timeout: 20 * time.Second}, "tcp", net.JoinHostPort(address, "8443"), &tls.Config{ServerName: siteName})
@@ -730,9 +786,10 @@ func TestInstaller(t *testing.T) {
 	}
 }
 
-// onlyWay is the link with only its ways whose session is way: the client
-// tries all the ways of a link, and the test wants to see one of them work.
-func onlyWay(t *testing.T, link, way string) string {
+// onlyWay is the link with only its ways whose session is one of ways, in
+// the link's order: the client tries all the ways of a link, and the test
+// wants to see these work.
+func onlyWay(t *testing.T, link string, ways ...string) string {
 	t.Helper()
 	compressed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(link, "novra://"))
 	if err != nil {
@@ -748,12 +805,12 @@ func onlyWay(t *testing.T, link, way string) string {
 	}
 	var kept []any
 	for _, c := range profile["chains"].([]any) {
-		if session, _ := c.(map[string]any)["session"].(map[string]any); session != nil && session["type"] == way {
+		if session, _ := c.(map[string]any)["session"].(map[string]any); session != nil && slices.Contains(ways, session["type"].(string)) {
 			kept = append(kept, c)
 		}
 	}
-	if len(kept) == 0 {
-		t.Fatalf("the link has no way over %s:\n%s", way, raw)
+	if len(kept) != len(ways) {
+		t.Fatalf("the link has %d of the ways %v:\n%s", len(kept), ways, raw)
 	}
 	profile["chains"] = kept
 	if raw, err = json.Marshal(profile); err != nil {

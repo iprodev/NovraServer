@@ -6,6 +6,7 @@ package e2e
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/sha256"
 	"fmt"
 	"io"
@@ -69,6 +70,8 @@ func freePort(t *testing.T) int {
 type bench struct {
 	t   *testing.T
 	dir string
+	// last is what the program started last says.
+	last *output
 }
 
 func newBench(t *testing.T) *bench {
@@ -105,6 +108,7 @@ func (b *bench) must(what string, cmd *exec.Cmd) string {
 func (b *bench) start(what string, cmd *exec.Cmd) (stop func()) {
 	b.t.Helper()
 	out := &output{}
+	b.last = out
 	cmd.Stdout, cmd.Stderr = out, out
 	if err := cmd.Start(); err != nil {
 		b.t.Fatalf("%s: %v", what, err)
@@ -151,6 +155,8 @@ func (b *bench) programs() (server, novra string) {
 // not.
 type destinations struct {
 	blob          []byte
+	slowOnce      sync.Once
+	slow          []byte // at /slow, a chunk at a time
 	origin, other *httptest.Server
 	// toTheEnd answers once the request has ended, as a program does
 	// that reads to the end of it; it is allowed too.
@@ -160,7 +166,13 @@ type destinations struct {
 func newDestinations(t *testing.T) *destinations {
 	d := &destinations{blob: bytes.Repeat([]byte("Novra carries this through DNS. "), 4096)} // 128 KiB
 	serve := func() *httptest.Server {
-		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.Write(d.blob) }))
+		s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			if r.URL.Path == "/slow" {
+				d.slowly(w)
+				return
+			}
+			w.Write(d.blob)
+		}))
 		t.Cleanup(s.Close)
 		return s
 	}
@@ -191,6 +203,30 @@ func newDestinations(t *testing.T) *destinations {
 
 // addr is the allowed destination as host:port, and ports the ports of
 // the allowed ones: what the server is given with -allow-ports.
+// slowBody is what /slow serves: 12 MiB that take some seconds to come,
+// for what has to happen while a download goes on.
+func (d *destinations) slowBody() []byte {
+	d.slowOnce.Do(func() {
+		d.slow = make([]byte, 12<<20)
+		rand.Read(d.slow)
+	})
+	return d.slow
+}
+
+func (d *destinations) slowly(w http.ResponseWriter) {
+	body := d.slowBody()
+	w.Header().Set("Content-Length", strconv.Itoa(len(body)))
+	for p := body; len(p) > 0; {
+		n := min(len(p), 64<<10)
+		if _, err := w.Write(p[:n]); err != nil {
+			return
+		}
+		w.(http.Flusher).Flush()
+		p = p[n:]
+		time.Sleep(40 * time.Millisecond)
+	}
+}
+
 func (d *destinations) addr() string { return strings.TrimPrefix(d.origin.URL, "http://") }
 
 func (d *destinations) ports() string {
