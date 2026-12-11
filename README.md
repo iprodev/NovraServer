@@ -92,6 +92,16 @@ is put back. On a server it set up before the configuration file existed,
 it writes one with the old zone and key and lets clients without a user key
 in, so that the links given out then keep working, and adds a first user.
 
+At a terminal, run again with no options, it first says which version is
+installed and asks what to do: bring it up to date as above, set it up
+again from the start with the questions of a first install (what was in
+`/etc/novra-server` is kept beside it, in `/etc/novra-server.before-DATE`,
+and the users' links stop working), or remove it, with or without its files.
+Brought up to date, a management API whose port another program has taken
+since moves to a free one (`novra-server api` says where it is, and
+`novra-server api -listen 127.0.0.1:PORT` moves it); and a server whose API
+cannot listen serves its ways all the same.
+
 | Option            | What it does                                                        |
 |-------------------|---------------------------------------------------------------------|
 | `-zone ZONE`      | a way in over DNS, for the zone ZONE                                |
