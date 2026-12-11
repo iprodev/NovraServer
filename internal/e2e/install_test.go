@@ -741,9 +741,10 @@ func TestInstaller(t *testing.T) {
 	connects(onlyWay(t, link, "quic"))
 
 	// A connection outlives its way: during a slow download over TLS, a
-	// censor drops every packet to TCP port 443, and says nothing; the
-	// client gives the way up, moves to QUIC, takes its session up there,
-	// and the download goes on to its last byte.
+	// censor drops every packet to TCP port 443, and says nothing. QUIC,
+	// kept ready beside TLS (the standby of core v0.33.0), carries the
+	// session on at once, and the download goes on to its last byte, far
+	// sooner than a way given up and found again would let it.
 	t.Log("— a download that outlives its way")
 	movesOver := onlyWay(t, link, "tls", "quic")
 	fetch, proxy, stop := b.connect(novra, movesOver, d)
@@ -784,13 +785,17 @@ func TestInstaller(t *testing.T) {
 		if sha256.Sum256(r.got) != bigSum {
 			t.Fatalf("what came down is not what was sent: %d bytes", len(r.got))
 		}
-		t.Logf("%d MiB, the way under it dropped after 3 s, done %v after", len(r.got)>>20, time.Since(dropped).Round(time.Second))
+		took := time.Since(dropped)
+		t.Logf("%d MiB, the way under it dropped after 3 s, done %v after", len(r.got)>>20, took.Round(time.Second))
+		if took > 25*time.Second {
+			t.Errorf("the download went on %v after the drop: the way kept ready did not take over at once", took.Round(time.Second))
+		}
 	case <-time.After(4 * time.Minute):
 		t.Fatal("the download did not end")
 	}
 	undrop()
-	if log := said.String(); !strings.Contains(log, "the session moved to this way") || !strings.Contains(log, "chain=\"relay > quic > direct\"") {
-		t.Errorf("the client did not say it moved to QUIC:\n%s", log)
+	if log := said.String(); !strings.Contains(log, "another way carries the session too\" chain=\"relay > quic > direct\" mode=standby") {
+		t.Errorf("the client did not say QUIC was kept ready beside TLS:\n%s", log)
 	}
 	stop()
 
