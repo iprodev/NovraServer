@@ -39,28 +39,12 @@ func usersFor(ctx context.Context, path string, note io.Writer) (users, error) {
 	if err != nil {
 		return nil, err
 	}
-	if f.API != nil {
-		c := &apiClient{base: apiBase(f.API.Listen), token: f.API.Token, http: &http.Client{Timeout: 30 * time.Second}}
-		if f.API.TLS {
-			// Over HTTPS, its certificate checked by its pin; where the
-			// certificate cannot be read, the file is changed instead.
-			if pin, err := certPin(filepath.Join(filepath.Dir(path), server.APICertFile)); err == nil {
-				c.base, c.http = "https"+strings.TrimPrefix(c.base, "http"), pinnedClient(pin, 30*time.Second)
-			} else {
-				c = nil
-			}
-		}
-		if c != nil {
-			actx, cancel := context.WithTimeout(ctx, 3*time.Second)
-			err := c.do(actx, http.MethodGet, "/api/status", nil, nil)
-			cancel()
-			if err == nil {
-				return c, nil
-			}
-			if !errors.Is(err, errNotRunning) {
-				return nil, err
-			}
-		}
+	c, err := runningAPI(ctx, path, f)
+	if err != nil {
+		return nil, err
+	}
+	if c != nil {
+		return c, nil
 	}
 	s, err := server.Open(path, nil)
 	if err != nil {
@@ -70,6 +54,47 @@ func usersFor(ctx context.Context, path string, note io.Writer) (users, error) {
 		fmt.Fprintln(note, "novra-server: the file has no management API; if the server is running, reload it to take the change in (systemctl reload novra-server)")
 	}
 	return local{s}, nil
+}
+
+// runningAPI is the management API of the running server whose file, at
+// path, is f; nil if it has none, or does not answer.
+func runningAPI(ctx context.Context, path string, f *server.File) (*apiClient, error) {
+	if f.API == nil {
+		return nil, nil
+	}
+	c := &apiClient{base: apiBase(f.API.Listen), token: f.API.Token, http: &http.Client{Timeout: 30 * time.Second}}
+	if f.API.TLS {
+		// Over HTTPS, its certificate checked by its pin; where the
+		// certificate cannot be read, the file is changed instead.
+		pin, err := certPin(apiCertFile(path, f.API))
+		if err != nil {
+			return nil, nil
+		}
+		c.base, c.http = "https"+strings.TrimPrefix(c.base, "http"), pinnedClient(pin, 30*time.Second)
+	}
+	actx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	err := c.do(actx, http.MethodGet, "/api/status", nil, nil)
+	cancel()
+	if err == nil {
+		return c, nil
+	}
+	if !errors.Is(err, errNotRunning) {
+		return nil, err
+	}
+	return nil, nil
+}
+
+// apiCertFile is the file of the management API's certificate: its own,
+// or the one the file names.
+func apiCertFile(config string, a *server.API) string {
+	dir := filepath.Dir(config)
+	if a.Certificate == "" {
+		return filepath.Join(dir, server.APICertFile)
+	}
+	if filepath.IsAbs(a.Certificate) {
+		return a.Certificate
+	}
+	return filepath.Join(dir, a.Certificate)
 }
 
 // errNotRunning is a server that does not answer on its API.

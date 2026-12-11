@@ -82,7 +82,10 @@ func TestInstallerSaysWhatIsWrong(t *testing.T) {
 			args []string
 			says string
 		}{
-			{[]string{"-no-tls"}, "with -no-tls a server needs another way in: -zone, -reality, -cdn or -quic"},
+			{[]string{"-no-tls"}, "with -no-tls a server needs another way in: -zone, -reality, -cdn, -quic, -xhttp or -ssh"},
+			{[]string{"-acme", "-le", "-name", "example.com"}, "-acme or -le, not both"},
+			{[]string{"-webroot", "/var/www/html"}, "-webroot and -email go with -le"},
+			{[]string{"-le", "-email", "a b@c"}, "the email may hold only"},
 			{[]string{"-quic-ports", "20000"}, "-quic-ports needs a range of ports"},
 			{[]string{"-quic-ports", "20000-20100-20200"}, "-quic-ports needs a range of ports"},
 			{[]string{"-reality", "www.example.org:443 reboot"}, "the real site may hold only"},
@@ -363,18 +366,32 @@ func TestInstaller(t *testing.T) {
 	}
 	has("the refusal", complaints, "Port 53 is taken on this machine", "something already answers DNS here, at "+address+":53")
 	nothingLeft("refusing")
+	// Something else has port 443, as a website would: TLS takes another
+	// port, says so, and the website is left alone.
 	t.Log("— a machine where something else has port 443")
 	web, err := net.Listen("tcp4", ":443")
 	if err != nil {
 		t.Fatal(err)
 	}
 	out, complaints, err = install(append(fromFile, narrowed...)...)
-	web.Close()
-	if err == nil {
-		t.Fatalf("it installed beside another server on port 443:\n%s", out)
+	if err != nil {
+		web.Close()
+		t.Fatalf("beside another server on port 443: %v\n%s\n%s", err, out, complaints)
 	}
-	has("the refusal", complaints, "Port 443 is taken on this machine", "-tls-listen", "-no-tls")
-	nothingLeft("refusing")
+	has("the installer", out, "TCP port 443 is taken here", "TLS answers on port 8443 instead", "It answers TLS on :8443.", "TCP port 8443")
+	if got := userLink("hemn"); !strings.Contains(sh("cat "+installedConfig), `"listen": ":8443"`) || got == "" {
+		t.Errorf("the TLS way is not on 8443:\n%s", sh("cat "+installedConfig))
+	}
+	if conn, err := net.DialTimeout("tcp", "127.0.0.1:443", 2*time.Second); err == nil {
+		conn.Close() // the other server still has it
+	} else {
+		t.Errorf("the other server lost port 443: %v", err)
+	}
+	web.Close()
+	if _, complaints, err := install("-uninstall", "-purge"); err != nil {
+		t.Fatalf("removing: %v %s", err, complaints)
+	}
+	nothingLeft("removing it")
 
 	// A configuration that cannot be written stops it before anything is
 	// written or started.
@@ -720,7 +737,7 @@ func TestInstaller(t *testing.T) {
 		t.Fatalf("removing: %v %s", err, complaints)
 	}
 	const site, siteName, cdnName, hops = "www.example.com:443", "www.example.com", "cdn.example.com", "23400-23415"
-	out, complaints, err = install(append(append(fromFile, "-reality", site, "-quic-ports", hops, "-quic-obfs", "-cdn", cdnName), narrowed...)...)
+	out, complaints, err = install(append(append(fromFile, "-reality", site, "-quic-ports", hops, "-quic-obfs", "-cdn", cdnName, "-xhttp", "-ssh"), narrowed...)...)
 	if err != nil {
 		t.Fatalf("installing with the other ways: %v\n%s\n%s", err, out, complaints)
 	}
@@ -730,15 +747,19 @@ func TestInstaller(t *testing.T) {
 		"It answers reality on :8443.",
 		"It answers the CDN for "+cdnName+" on :80.",
 		"It answers QUIC on UDP :443 and on UDP "+hops+".",
-		"TCP port 8443", "TCP port 80", "UDP port 443 and UDP ports "+hops,
+		"It answers XHTTP on :2053.",
+		"It answers SSH on :2222.",
+		"TCP port 8443", "TCP port 80", "UDP port 443 and UDP ports "+hops, "TCP port 2053", "TCP port 2222",
 		"At Cloudflare",
 		"Give hemn this link.")
 	link = linkOf(out)
-	for _, way := range []string{"tls", "reality", "cdn", "quic"} {
+	for _, way := range []string{"tls", "reality", "cdn", "quic", "xhttp", "ssh"} {
 		onlyWay(t, link, way)
 	}
 	connects(onlyWay(t, link, "reality"))
 	connects(onlyWay(t, link, "quic"))
+	connects(onlyWay(t, link, "xhttp"))
+	connects(onlyWay(t, link, "ssh"))
 
 	// A connection outlives its way: during a slow download over TLS, a
 	// censor drops every packet to TCP port 443, and says nothing. QUIC,
@@ -862,14 +883,18 @@ func onlyWay(t *testing.T, link string, ways ...string) string {
 	if err := json.Unmarshal(raw, &profile); err != nil {
 		t.Fatalf("the link: %v", err)
 	}
+	// A way over TLS is there in each form of its handshake: all of them
+	// are kept.
 	var kept []any
+	seen := map[string]bool{}
 	for _, c := range profile["chains"].([]any) {
 		if session, _ := c.(map[string]any)["session"].(map[string]any); session != nil && slices.Contains(ways, session["type"].(string)) {
 			kept = append(kept, c)
+			seen[session["type"].(string)] = true
 		}
 	}
-	if len(kept) != len(ways) {
-		t.Fatalf("the link has %d of the ways %v:\n%s", len(kept), ways, raw)
+	if len(seen) != len(ways) {
+		t.Fatalf("the link has %d of the ways %v:\n%s", len(seen), ways, raw)
 	}
 	profile["chains"] = kept
 	if raw, err = json.Marshal(profile); err != nil {

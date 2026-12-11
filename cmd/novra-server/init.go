@@ -57,6 +57,17 @@ func initCmd(args []string, stdout io.Writer) error {
 	quicListen := flags.String("quic-listen", "", "")
 	quicPorts := flags.String("quic-ports", "", "")
 	quicObfs := flags.Bool("quic-obfs", false, "")
+	xhttpOn := flags.Bool("xhttp", false, "")
+	xhttpListen := flags.String("xhttp-listen", "", "")
+	xhttpPath := flags.String("xhttp-path", "", "")
+	xhttpHost := flags.String("xhttp-host", "", "")
+	xhttpMode := flags.String("xhttp-mode", "", "")
+	sshOn := flags.Bool("ssh", false, "")
+	sshListen := flags.String("ssh-listen", "", "")
+	sshUser := flags.String("ssh-user", "", "")
+	forms := flags.String("forms", "", "")
+	certFile := flags.String("certificate", "", "")
+	certKey := flags.String("certificate-key", "", "")
 	flags.Var(&resolvers, "resolver", "")
 	if err := parse(flags, args); err != nil {
 		return err
@@ -68,16 +79,30 @@ func initCmd(args []string, stdout io.Writer) error {
 		*realityTarget = net.JoinHostPort(*realityTarget, "443")
 	}
 	quic := *quicOn || *quicPorts != "" || *quicObfs
-	if *zone == "" && !tls && !reality && *cdnHost == "" && !quic {
-		return fmt.Errorf("%w: give a way in: -zone for DNS, -name or -address for TLS, -reality-target, -cdn-host or -quic", errUsage)
+	xhttp := *xhttpOn || *xhttpListen != "" || *xhttpHost != "" || *xhttpPath != ""
+	ssh := *sshOn || *sshListen != "" || *sshUser != ""
+	if *zone == "" && !tls && !reality && *cdnHost == "" && !quic && !xhttp && !ssh {
+		return fmt.Errorf("%w: give a way in: -zone for DNS, -name or -address for TLS, -reality-target, -cdn-host, -quic, -xhttp or -ssh", errUsage)
+	}
+	if (*certFile == "") != (*certKey == "") {
+		return fmt.Errorf("%w: -certificate and -certificate-key go together", errUsage)
+	}
+	if *certFile != "" && *acme {
+		return fmt.Errorf("%w: -acme or -certificate, not both", errUsage)
+	}
+	var formList []string
+	if *forms != "" {
+		for _, f := range strings.Split(*forms, ",") {
+			formList = append(formList, strings.TrimSpace(f))
+		}
 	}
 	// Where reality and QUIC are reached: this machine's address or name.
 	host := hostOf(*address)
 	if host == "" {
 		host = *name
 	}
-	if (reality || quic) && host == "" {
-		return fmt.Errorf("%w: reality and QUIC need -address or -name, where clients reach this machine", errUsage)
+	if (reality || quic || ssh || (xhttp && *xhttpHost == "")) && host == "" {
+		return fmt.Errorf("%w: reality, QUIC, XHTTP and SSH need -address or -name, where clients reach this machine", errUsage)
 	}
 	if *acme && *name == "" {
 		return fmt.Errorf("%w: -acme needs -name, the server's name that Let's Encrypt is to check", errUsage)
@@ -99,12 +124,55 @@ func initCmd(args []string, stdout io.Writer) error {
 		Users:   []server.User{},
 		State:   *state,
 	}
+	// A certificate from files, for every way that has one of its own.
+	withCert := func(in *server.Inbound) {
+		if *certFile != "" {
+			in.Certificate, in.CertificateKey = *certFile, *certKey
+		}
+	}
 	if tls {
-		in := server.Inbound{Type: server.InboundTLS, Listen: *tlsListen, Name: *name, Address: *address, Decoy: *decoy}
+		in := server.Inbound{Type: server.InboundTLS, Listen: *tlsListen, Name: *name, Address: *address, Decoy: *decoy, Forms: formList}
 		if *acme {
 			in.Certificate = server.CertACME
 		}
+		withCert(&in)
 		f.Inbounds = append(f.Inbounds, in)
+	}
+	if xhttp {
+		path := *xhttpPath
+		if path == "" {
+			path = "/" + randomHex(8)
+		}
+		listen := *xhttpListen
+		if listen == "" {
+			// Ports Cloudflare passes on: for HTTPS, and for plain HTTP
+			// from a CDN.
+			listen = ":2053"
+			if *xhttpHost != "" {
+				listen = ":8080"
+			}
+		}
+		in := server.Inbound{Type: server.InboundXHTTP, Listen: listen, Path: path, Host: *xhttpHost, Mode: *xhttpMode, Forms: formList}
+		if *xhttpHost == "" {
+			in.Name = *name
+			in.Address = net.JoinHostPort(host, portOf(listen, "443"))
+			withCert(&in)
+		}
+		f.Inbounds = append(f.Inbounds, in)
+	}
+	if ssh {
+		listen := *sshListen
+		if listen == "" {
+			listen = ":2222"
+		}
+		u := *sshUser
+		if u == "" {
+			u = "ubuntu"
+		}
+		f.Inbounds = append(f.Inbounds, server.Inbound{
+			Type: server.InboundSSH, Listen: listen, Address: net.JoinHostPort(host, portOf(listen, "22")),
+			User: u, Secret: randomHex(16),
+		})
 	}
 	if reality {
 		listen := *realityListen
@@ -117,7 +185,7 @@ func initCmd(args []string, stdout io.Writer) error {
 		}
 		f.Inbounds = append(f.Inbounds, server.Inbound{
 			Type: server.InboundReality, Listen: listen, Address: net.JoinHostPort(host, portOf(listen, "443")),
-			Target: *realityTarget, ServerNames: realityNames,
+			Target: *realityTarget, ServerNames: realityNames, Forms: formList,
 		})
 	}
 	if *cdnHost != "" {
@@ -125,9 +193,10 @@ func initCmd(args []string, stdout io.Writer) error {
 		if path == "" {
 			path = "/" + randomHex(8)
 		}
-		in := server.Inbound{Type: server.InboundCDN, Listen: *cdnListen, Host: *cdnHost, Path: path, Address: *cdnAddress}
+		in := server.Inbound{Type: server.InboundCDN, Listen: *cdnListen, Host: *cdnHost, Path: path, Address: *cdnAddress, Forms: formList}
 		if *cdnTLS {
 			in.Certificate = server.CertSelf
+			withCert(&in)
 		}
 		f.Inbounds = append(f.Inbounds, in)
 	}
@@ -139,6 +208,7 @@ func initCmd(args []string, stdout io.Writer) error {
 		if *quicObfs {
 			in.Obfs = randomHex(16)
 		}
+		withCert(&in)
 		f.Inbounds = append(f.Inbounds, in)
 	}
 	if *zone != "" {
@@ -192,7 +262,7 @@ func initCmd(args []string, stdout io.Writer) error {
 	} else if _, err := server.ReadKey(*keyFile); err != nil {
 		return err
 	}
-	if (tls || quic || *cdnTLS) && !*acme {
+	if (tls || quic || *cdnTLS || (xhttp && *xhttpHost == "")) && !*acme && *certFile == "" {
 		cert, key := filepath.Join(dir, server.SelfCertFile), filepath.Join(dir, server.SelfKeyFile)
 		if _, err := os.Stat(cert); errors.Is(err, fs.ErrNotExist) {
 			certPEM, keyPEM, err := server.MakeSelfCertificate(*name, time.Now())

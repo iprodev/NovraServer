@@ -5,8 +5,11 @@
 # with its configuration file and a first user, and says what is left to
 # do: the ports to open, the DNS records, and the first user's link.
 #
-#   curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh |
-#     sudo sh -s -- -zone t.example.com
+#   curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh | sudo sh
+#
+# At a terminal it asks what it needs: the server's name, its certificate,
+# its ways in. Every way takes a port nothing else on the machine has, so a
+# website or another server already here is left alone.
 #
 # Run again, it brings the program to the newest release and keeps the key,
 # the configuration and the users. `sh install.sh -help` says the rest.
@@ -36,17 +39,28 @@ usage: install.sh [-zone ZONE] [-name NAME] [options] [-- options for init]
 
 Installs novra-server as a systemd service, or brings an installed one to
 the newest release. The first time it writes the configuration file,
-$CONFIG, with a way in over TLS on port 443, a way in over DNS
-if a zone is given, and a first user, and prints that user's link. Run
-again, it keeps the key, the configuration and the users.
+$CONFIG, with a way in over TLS (on port 443, or another that
+is free), the other ways asked for, and a first user, and prints that
+user's link. At a terminal, with none of the options that shape the
+configuration, it asks for them. Run again, it keeps the key, the
+configuration and the users. Afterwards: novra-server, alone, opens a menu
+for users, ways in, routing, certificates and the panel.
 
   -zone ZONE        a way in over DNS, for the zone ZONE (t.example.com)
   -name NAME        the server's own name (example.com), asked for over TLS;
                     without it, clients reach TLS by this machine's address
   -no-tls           no way in over TLS
-  -acme             a certificate from Let's Encrypt for -name, which must
-                    point to this machine; without it the server makes one
-                    of its own, and links carry its key
+  -le               a certificate from Let's Encrypt, for -name (which must
+                    point to this machine) or, without it, for this
+                    machine's IP address (short-lived, renewed by the
+                    server); proven on port 80, or through a website's
+                    files with -webroot. Without it the server makes one of
+                    its own, and links carry its key. Also on a server
+                    installed before
+  -webroot DIR      with -le, where port 80 has a website: its directory
+  -email ADDRESS    with -le, where Let's Encrypt may write
+  -acme             a certificate from Let's Encrypt that the TLS way gets
+                    for itself on port 443, for -name
   -user NAME        the first user (user1 if not given)
   -resolver ADDR    a resolver for the DNS way's links; may be given more
                     than once (8.8.8.8 and 1.1.1.1 if not given)
@@ -55,7 +69,8 @@ again, it keeps the key, the configuration and the users.
   -binary FILE      install this file instead of fetching a release
   -listen ADDR      the address to answer DNS on (port 53; on the machine's
                     own address if a local resolver has the port on loopback)
-  -tls-listen ADDR  the address to answer TLS on (:443)
+  -tls-listen ADDR  the address to answer TLS on (:443, or another port
+                    that is free)
   -reality SITE     a way in that looks like the real site SITE
                     (www.example.org, on port 443 if none is given): whoever
                     is not a client meets that site; on port 443, or 8443
@@ -68,6 +83,11 @@ again, it keeps the key, the configuration and the users.
                     clients move between
   -quic-obfs        the QUIC way's packets scrambled with a password, so
                     that they do not look like QUIC
+  -xhttp            a way in over HTTP/2, as Xray's XHTTP (TCP port 2053, or
+                    another that is free)
+  -ssh              a way in that is a real SSH connection to the censor's
+                    eyes (TCP port 2222, or another that is free)
+  -yes              ask nothing, at a terminal too
   -panel PORT       let NovraPanel manage this server: its management API
                     over HTTPS on TCP port PORT (8090, say), and a line to
                     paste into the panel, printed at the end; also on a
@@ -136,7 +156,68 @@ listening() {
 		awk -v port=":$2" '{ for (i = 1; i <= NF; i++) if (substr($i, length($i) - length(port) + 1) == port) { print $i; break } }'
 }
 
+# freeport PROTO PORT... sets $port to the first of the ports that nothing
+# on this machine listens on, for t(cp) or u(dp), and no way was given yet;
+# or to one at random from 20000 to 59999.
+freeport() {
+	proto=$1
+	shift
+	for p in "$@"; do
+		case "$taken" in *" $proto/$p "*) continue ;; esac
+		if [ -z "$(listening "$proto" "$p")" ]; then
+			taken="$taken$proto/$p "
+			port=$p
+			return
+		fi
+	done
+	tries=0
+	while [ $tries -lt 200 ]; do
+		p=$(($(od -An -N2 -tu2 /dev/urandom | tr -d ' ') % 40000 + 20000))
+		case "$taken" in *" $proto/$p "*) ;; *)
+			if [ -z "$(listening "$proto" "$p")" ]; then
+				taken="$taken$proto/$p "
+				port=$p
+				return
+			fi
+			;;
+		esac
+		tries=$((tries + 1))
+	done
+	fail "no free port was found on this machine"
+}
+
+# Who has a port, for saying why another was chosen.
+holder() {
+	ss -H -l"$1"np "sport = :$2" 2> /dev/null | sed -n 's/.*users:(("\([^"]*\)".*/\1/p' | head -n 1
+}
+
+# taken_note WAY WANTED GOT PROTO says the port a way wanted was taken, and
+# which it has instead.
+taken_note() {
+	if [ "$3" != "$2" ] && [ -n "$(listening "$4" "$2")" ]; then
+		who=$(holder "$4" "$2")
+		kind=TCP
+		[ "$4" = t ] || kind=UDP
+		say "$kind port $2 is taken here${who:+ (by $who)}: $1 answers on port $3 instead."
+	fi
+}
+
+# ask QUESTION DEFAULT reads an answer from the terminal into $answer.
+ask() {
+	if [ -n "$2" ]; then
+		printf '%s [%s]: ' "$1" "$2" > /dev/tty
+	else
+		printf '%s: ' "$1" > /dev/tty
+	fi
+	answer=
+	IFS= read -r answer < /dev/tty || answer=
+	[ -n "$answer" ] || answer=$2
+}
+
 main() {
+	# taken holds the ports chosen so far, " t/443 u/443 ", so that two
+	# ways are not given the same one.
+	taken=" "
 	zone=
 	name=
 	tls=yes
@@ -153,6 +234,12 @@ main() {
 	quicports=
 	quicobfs=
 	panel=
+	xhttp=
+	ssh=
+	le=
+	webroot=
+	email=
+	yes=
 	resolvers=
 	extra=
 	removing=
@@ -160,7 +247,7 @@ main() {
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
-		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver | -reality | -cdn | -quic-ports | -panel)
+		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver | -reality | -cdn | -quic-ports | -panel | -webroot | -email)
 			[ $# -ge 2 ] || fail "$1 needs a value"
 			case "$1" in
 			-zone) zone=$2 ;;
@@ -174,6 +261,8 @@ main() {
 			-reality) reality=$2 ;;
 			-cdn) cdn=$2 ;;
 			-panel) panel=$2 ;;
+			-webroot) webroot=$2 ;;
+			-email) email=$2 ;;
 			-quic-ports)
 				quic=yes
 				quicports=$2
@@ -191,6 +280,22 @@ main() {
 			;;
 		-acme)
 			acme=yes
+			shift
+			;;
+		-le)
+			le=yes
+			shift
+			;;
+		-xhttp)
+			xhttp=yes
+			shift
+			;;
+		-ssh)
+			ssh=yes
+			shift
+			;;
+		-yes)
+			yes=yes
 			shift
 			;;
 		-quic)
@@ -228,6 +333,63 @@ main() {
 		*) fail "there is no option $1 (-help lists them)" ;;
 		esac
 	done
+	# At a terminal, the first time, with nothing said of the server: what
+	# it needs is asked.
+	lename=
+	if [ -z "$removing$yes" ] && [ ! -e "$CONFIG" ] && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
+		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary" ] && [ -n "$tls" ] &&
+		(: < /dev/tty) 2> /dev/null; then
+		address=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+		say "Installing novra-server. A few questions; Enter takes what is in brackets."
+		say
+		ask "The server's domain name, if one points to this machine (none: its address${address:+, $address})" ""
+		name=$answer
+		plain "the name" "$name"
+		if [ -n "$name" ]; then
+			ask "Its certificate: 1. its own (links carry its key)  2. from Let's Encrypt for $name  3. from Let's Encrypt for ${address:-its address}" 1
+		else
+			ask "Its certificate: 1. its own (links carry its key)  2. from Let's Encrypt for its address ${address:-} (renewed every few days)" 1
+		fi
+		case "$answer" in
+		2) le=yes ;;
+		3) le=yes lename=$address ;;
+		esac
+		if [ -n "$le" ] && [ -n "$(ss -H -ltn 'sport = :80' 2> /dev/null)" ]; then
+			ask "Port 80 has a website here; its directory, for Let's Encrypt's check" /var/www/html
+			webroot=$answer
+		fi
+		say
+		say "Ways in: tls, xhttp (HTTP/2), ssh (looks like SSH), quic (UDP),"
+		say "reality (looks like a real site), cdn (through Cloudflare), dns (over DNS)."
+		ask "Which, with spaces" "tls xhttp ssh quic"
+		tls=
+		for way in $answer; do
+			case "$way" in
+			tls) tls=yes ;;
+			xhttp) xhttp=yes ;;
+			ssh) ssh=yes ;;
+			quic) quic=yes ;;
+			reality)
+				ask "The real site reality looks like" www.microsoft.com
+				reality=$answer
+				;;
+			cdn)
+				ask "The name at Cloudflare, proxied, pointing here (cdn.example.com)" ""
+				cdn=$answer
+				;;
+			dns)
+				ask "The zone the server answers DNS for (t.example.com)" ""
+				zone=$answer
+				;;
+			*) fail "there is no way in called $way" ;;
+			esac
+		done
+		ask "The first user's name" user1
+		first=$answer
+		ask "Let NovraPanel manage this server? Its API's port (none: no)" ""
+		panel=$answer
+		say
+	fi
 	plain "the zone" "$zone"
 	plain "the name" "$name"
 	plain "the user" "$first"
@@ -237,6 +399,10 @@ main() {
 	plain "the real site" "$reality"
 	plain "the CDN's name" "$cdn"
 	plain "the QUIC ports" "$quicports"
+	plain "the website's directory" "$webroot"
+	case "$email" in
+	*[!A-Za-z0-9_.@+-]*) fail "the email may hold only letters, digits and _ . @ + -" ;;
+	esac
 	case $panel in
 		'' | [1-9] | [1-9][0-9] | [1-9][0-9][0-9] | [1-9][0-9][0-9][0-9] | [1-5][0-9][0-9][0-9][0-9] | 6[0-4][0-9][0-9][0-9] | 65[0-4][0-9][0-9] | 655[0-2][0-9] | 6553[0-5]) ;;
 		*) fail "-panel needs a TCP port, such as 8090" ;;
@@ -255,8 +421,10 @@ main() {
 	esac
 	if [ -z "$removing" ]; then
 		[ -z "$purging" ] || fail "-purge goes with -uninstall"
-		[ -n "$tls$zone$reality$cdn$quic" ] || fail "with -no-tls a server needs another way in: -zone, -reality, -cdn or -quic (-help says more)"
+		[ -n "$tls$zone$reality$cdn$quic$xhttp$ssh" ] || fail "with -no-tls a server needs another way in: -zone, -reality, -cdn, -quic, -xhttp or -ssh (-help says more)"
 		[ -z "$acme" ] || [ -n "$name" ] || fail "-acme needs -name, the name Let's Encrypt is to check"
+		[ -z "$acme" ] || [ -z "$le" ] || fail "-acme or -le, not both"
+		[ -n "$le" ] || [ -z "$webroot$email" ] || fail "-webroot and -email go with -le"
 		[ -n "$tls" ] || [ -z "$acme$name$tlslisten" ] || fail "-name, -acme and -tls-listen are for the way in over TLS, which -no-tls leaves out"
 	fi
 
@@ -347,41 +515,68 @@ main() {
 				fail "a resolver of this machine has port 53 on loopback, and the machine's own address could not be found; give the address to answer on with -listen"
 			fi
 		fi
-		# TLS takes port 443 unless something else has it.
-		if [ -n "$tls" ] && [ -z "$tlslisten" ]; then
-			for at in $(listening t 443 | sort -u); do
-				say "Port 443 is taken on this machine:" >&2
-				ss -H -ltnp 'sport = :443' 2> /dev/null | sed 's/^/  /' >&2
-				fail "something already answers on port 443 here, at $at; stop it, give another address with -tls-listen, or leave TLS out with -no-tls"
-			done
-			tlslisten=:443
-		fi
-		if [ -n "$tls$reality$quic" ] && [ -z "$name" ] && [ -z "$address" ]; then
+		if [ -n "$tls$reality$quic$xhttp$ssh" ] && [ -z "$name" ] && [ -z "$address" ]; then
 			fail "this machine's address could not be found, which the links need; give the server's name with -name"
 		fi
-		# Reality takes 443 unless TLS has it, and then 8443.
+		# Each way on its port where nothing has it, and on another, free,
+		# where something does: a website or another server here is left
+		# alone.
+		if [ -n "$tls" ]; then
+			if [ -n "$tlslisten" ]; then
+				for at in $(listening t "${tlslisten##*:}" | sort -u); do
+					fail "something already answers on port ${tlslisten##*:} here, at $at; give another address with -tls-listen, or none for a port that is free"
+				done
+				taken="${taken}t/${tlslisten##*:} "
+			else
+				freeport t 443 8443 2096 2087 2083
+				taken_note TLS 443 "$port" t
+				tlslisten=:$port
+			fi
+		fi
 		realitylisten=
 		if [ -n "$reality" ]; then
-			realitylisten=:443
-			if [ -n "$tls" ]; then
-				case "$tlslisten" in
-				*:443) realitylisten=:8443 ;;
-				esac
-			fi
-			for at in $(listening t "${realitylisten#:}" | sort -u); do
-				fail "something already answers on port ${realitylisten#:} here, at $at, which reality would take; give another with -- -reality-listen ADDR"
-			done
+			freeport t 443 8443 2087 2053
+			taken_note reality 443 "$port" t
+			realitylisten=:$port
 		fi
+		cdnlisten=
 		if [ -n "$cdn" ]; then
-			for at in $(listening t 80 | sort -u); do
-				fail "something already answers on port 80 here, at $at, which the CDN's way would take; give another with -- -cdn-listen ADDR"
-			done
+			# Port 80 is left to Let's Encrypt where it checks this machine.
+			if [ -n "$le" ] && [ -z "$webroot" ]; then
+				freeport t 8080 8880 2052 2082 2086 2095
+			else
+				freeport t 80 8080 8880 2052 2082 2086 2095
+				taken_note "the CDN's way" 80 "$port" t
+			fi
+			cdnlisten=:$port
 		fi
+		quiclisten=
 		if [ -n "$quic" ]; then
-			for at in $(listening u 443 | sort -u); do
-				fail "something already answers on UDP port 443 here, at $at, which QUIC would take; give another with -- -quic-listen ADDR"
-			done
+			freeport u 443 8443 2053
+			taken_note QUIC 443 "$port" u
+			quiclisten=:$port
 		fi
+		xhttplisten=
+		if [ -n "$xhttp" ]; then
+			freeport t 2053 2083 2087 2096 8443
+			xhttplisten=:$port
+		fi
+		sshlisten=
+		if [ -n "$ssh" ]; then
+			freeport t 2222 22222 2022
+			sshlisten=:$port
+		fi
+		# The management API, on the loopback.
+		freeport t 8090 8091 8092 8093 8094
+		taken_note "the management API" 8090 "$port" t
+		apilisten=127.0.0.1:$port
+	fi
+	# The panel's port, where something else has it: another.
+	if [ -n "$panel" ] && [ -n "$(listening t "$panel")" ]; then
+		wanted=$panel
+		freeport t "$panel" 8090 8091 9090 9091
+		taken_note "the API for the panel" "$wanted" "$port" t
+		panel=$port
 	fi
 
 	# The user the server runs as. Its directory: root's, where the server
@@ -392,11 +587,50 @@ main() {
 	fi
 	install -d -m 0770 -o root -g "$RUNAS" "$DIR"
 
+	# A certificate from Let's Encrypt, for the name or for this machine's
+	# address, proven on port 80: by a server of novra-server's own for
+	# the moment, or through the files of a website that has the port.
+	certfile=
+	if [ -n "$le" ]; then
+		lefor=${lename:-${name:-$address}}
+		[ -n "$lefor" ] || fail "this machine's address could not be found, which Let's Encrypt is to check; give the server's name with -name"
+		case "$lefor" in
+		10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 127.* | 169.254.* | \
+			100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*)
+			fail "$lefor is an address of a private network, which Let's Encrypt cannot reach; give the server's name with -name, or leave -le out"
+			;;
+		esac
+		set -- cert get "$lefor" -config "$CONFIG"
+		[ -z "$email" ] || set -- "$@" -email "$email"
+		if [ -n "$webroot" ]; then
+			[ -d "$webroot" ] || fail "there is no directory $webroot"
+			set -- "$@" -challenge webroot -webroot "$webroot"
+		else
+			for at in $(listening t 80 | sort -u); do
+				who=$(holder t 80)
+				fail "Let's Encrypt checks this machine on port 80, which ${who:-something} has here, at $at; give the directory of the website there with -webroot DIR"
+			done
+			set -- "$@" -challenge http
+		fi
+		# A server installed before takes it in its ways that have one.
+		[ ! -e "$CONFIG" ] || set -- "$@" -use tls,xhttp,quic,cdn
+		say "Asking Let's Encrypt for a certificate for $lefor (TCP port 80 must be open to the world)..."
+		"$BIN.new" "$@" > "$work/cert" 2> "$work/cert-errors" || {
+			cat "$work/cert-errors" >&2
+			fail "Let's Encrypt gave no certificate for $lefor (what it said is above)"
+		}
+		chown -R "$RUNAS:$RUNAS" "$DIR/certs"
+		certfile=$DIR/certs/$lefor/cert.pem
+		[ -e "$certfile" ] || fail "the certificate is not where it should be: $certfile"
+		grep '^Used for\|^No way' "$work/cert" || true
+	fi
+
 	# The configuration, the first time: checked whole before anything
 	# running is touched, as init writes nothing it would not run.
 	made=
 	if [ ! -e "$CONFIG" ]; then
-		set -- init -config "$CONFIG" -user "$first"
+		set -- init -config "$CONFIG" -user "$first" -api "$apilisten"
+		[ -z "$certfile" ] || set -- "$@" -certificate "$certfile" -certificate-key "$DIR/certs/$lefor/key.pem"
 		if [ -n "$zone" ]; then
 			[ -n "$resolvers" ] || resolvers=" -resolver 8.8.8.8 -resolver 1.1.1.1"
 			# shellcheck disable=SC2086 # the resolvers are several arguments
@@ -413,9 +647,11 @@ main() {
 			[ -z "$address" ] || [ -n "$name" ] || set -- "$@" -address "$address"
 		fi
 		[ -z "$reality" ] || set -- "$@" -reality-target "$reality" -reality-listen "$realitylisten"
-		[ -z "$cdn" ] || set -- "$@" -cdn-host "$cdn" -cdn-listen :80
+		[ -z "$cdn" ] || set -- "$@" -cdn-host "$cdn" -cdn-listen "$cdnlisten"
+		[ -z "$xhttp" ] || set -- "$@" -xhttp -xhttp-listen "$xhttplisten"
+		[ -z "$ssh" ] || set -- "$@" -ssh -ssh-listen "$sshlisten"
 		if [ -n "$quic" ]; then
-			set -- "$@" -quic -quic-listen :443
+			set -- "$@" -quic -quic-listen "$quiclisten"
 			[ -z "$quicports" ] || set -- "$@" -quic-ports "$quicports"
 			[ -z "$quicobfs" ] || set -- "$@" -quic-obfs
 		fi
@@ -426,7 +662,7 @@ main() {
 			fail "the configuration could not be written (what novra-server said is above)"
 		}
 		made=yes
-	elif [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra$reality$cdn$quic" ] || [ -z "$tls" ] || [ "$first" != user1 ]; then
+	elif [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra$reality$cdn$quic$xhttp$ssh" ] || [ -z "$tls" ] || [ "$first" != user1 ]; then
 		say "The configuration $CONFIG is kept; what shapes it is used the first time only."
 	fi
 	chown "$RUNAS:$RUNAS" "$CONFIG"
@@ -442,7 +678,7 @@ main() {
 			fail "the management API could not be made ready for the panel (what novra-server said is above)"
 		}
 	fi
-	for f in "$KEY" "$DIR/tls.crt" "$DIR/tls.key" "$DIR/api.crt" "$DIR/api.key"; do
+	for f in "$KEY" "$DIR/tls.crt" "$DIR/tls.key" "$DIR/api.crt" "$DIR/api.key" "$DIR/ssh_host_ed25519_key"; do
 		if [ -e "$f" ]; then
 			chown "root:$RUNAS" "$f"
 			chmod 0640 "$f"
@@ -540,11 +776,15 @@ EOF
 	realityat=$(awk '/"type": "reality"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
 	cdnat=$(awk '/"type": "cdn"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
 	quicat=$(awk '/"type": "quic"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
+	xhttpat=$(awk '/"type": "xhttp"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
+	sshat=$(awk '/"type": "ssh"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
 	quichop=$(sed -n 's/^ *"ports": "\([^"]*\)".*/\1/p' "$CONFIG" | head -n 1)
 	cdnhost=$(sed -n 's/^ *"host": "\([^"]*\)".*/\1/p' "$CONFIG" | head -n 1)
 	grep -q '"type": "reality"' "$CONFIG" && realityat=${realityat:-:443}
 	grep -q '"type": "cdn"' "$CONFIG" && cdnat=${cdnat:-:80}
 	grep -q '"type": "quic"' "$CONFIG" && quicat=${quicat:-:443}
+	grep -q '"type": "xhttp"' "$CONFIG" && xhttpat=${xhttpat:-:443}
+	grep -q '"type": "ssh"' "$CONFIG" && sshat=${sshat:-:22}
 
 	# The zone's name server is a name beside the zone, not inside it.
 	ns=
@@ -571,6 +811,8 @@ EOF
 	[ -z "$realityat" ] || say "It answers reality on $realityat."
 	[ -z "$cdnat" ] || say "It answers the CDN for $cdnhost on $cdnat."
 	[ -z "$quicat" ] || say "It answers QUIC on UDP $quicat${quichop:+ and on UDP $quichop}."
+	[ -z "$xhttpat" ] || say "It answers XHTTP on $xhttpat."
+	[ -z "$sshat" ] || say "It answers SSH on $sshat."
 	[ -z "$dnsat" ] || say "It answers DNS for the zone $zone on $dnsat."
 	say
 	say "What is left to do:"
@@ -580,6 +822,9 @@ EOF
 	[ -z "$realityat" ] || ports="${ports:+$ports, }TCP port ${realityat##*:}"
 	[ -z "$cdnat" ] || ports="${ports:+$ports, }TCP port ${cdnat##*:}"
 	[ -z "$quicat" ] || ports="${ports:+$ports, }UDP port ${quicat##*:}${quichop:+ and UDP ports $quichop}"
+	[ -z "$xhttpat" ] || ports="${ports:+$ports, }TCP port ${xhttpat##*:}"
+	[ -z "$sshat" ] || ports="${ports:+$ports, }TCP port ${sshat##*:}"
+	[ -z "$le" ] || [ -n "$webroot" ] || ports="${ports:+$ports, }TCP port 80 (for Let's Encrypt)"
 	[ -z "$panel" ] || ports="${ports:+$ports, }TCP port $panel (for the panel alone, if you can)"
 	[ -z "$dnsat" ] || ports="${ports:+$ports, and }port 53 for UDP and for TCP"
 	say "1. Open $ports to this machine: in its own firewall"
@@ -591,6 +836,9 @@ EOF
 		[ -z "$cdnat" ] || say "     ufw allow ${cdnat##*:}/tcp"
 		[ -z "$quicat" ] || say "     ufw allow ${quicat##*:}/udp"
 		[ -z "$quichop" ] || say "     ufw allow $(printf %s "$quichop" | tr - :)/udp"
+		[ -z "$xhttpat" ] || say "     ufw allow ${xhttpat##*:}/tcp"
+		[ -z "$sshat" ] || say "     ufw allow ${sshat##*:}/tcp"
+		[ -z "$le" ] || [ -n "$webroot" ] || say "     ufw allow 80/tcp"
 		[ -z "$panel" ] || say "     ufw allow $panel/tcp"
 		[ -z "$dnsat" ] || say "     ufw allow 53"
 	elif systemctl is-active --quiet firewalld 2> /dev/null; then
@@ -600,6 +848,9 @@ EOF
 		[ -z "$cdnat" ] || say "     firewall-cmd --permanent --add-port=${cdnat##*:}/tcp"
 		[ -z "$quicat" ] || say "     firewall-cmd --permanent --add-port=${quicat##*:}/udp"
 		[ -z "$quichop" ] || say "     firewall-cmd --permanent --add-port=$quichop/udp"
+		[ -z "$xhttpat" ] || say "     firewall-cmd --permanent --add-port=${xhttpat##*:}/tcp"
+		[ -z "$sshat" ] || say "     firewall-cmd --permanent --add-port=${sshat##*:}/tcp"
+		[ -z "$le" ] || [ -n "$webroot" ] || say "     firewall-cmd --permanent --add-port=80/tcp"
 		[ -z "$panel" ] || say "     firewall-cmd --permanent --add-port=$panel/tcp"
 		[ -z "$dnsat" ] || say "     firewall-cmd --permanent --add-service=dns"
 		say "     firewall-cmd --reload"
@@ -630,6 +881,10 @@ EOF
 		say "   for $cdnhost with ${address:-the address of this machine}, proxied (the orange"
 		say "   cloud); under SSL/TLS, the mode Flexible (Cloudflare then speaks plain"
 		say "   HTTP to port 80 here); under Network, WebSockets on."
+		if [ "${cdnat##*:}" != 80 ]; then
+			say "   Port 80 is not the CDN's way's here: under Rules, an Origin Rule for"
+			say "   $cdnhost that sends it to port ${cdnat##*:}."
+		fi
 		say
 		step=$((step + 1))
 	fi
@@ -660,6 +915,7 @@ EOF
 		sed 's/^/     /' "$work/panel"
 		say
 	fi
+	say "The menu (users, ways, routing, certificates, the panel):  novra-server"
 	say "More users:      novra-server user add NAME -quota 50GB -days 30"
 	say "What they used:  novra-server user list"
 	say "The key is $KEY. Keep a copy of it, and of"

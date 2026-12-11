@@ -10,7 +10,8 @@ its users' traffic on from there. It is reached in more than one way: over
 TLS on port 443, where it looks like an ordinary web site to whoever has no
 key, and over DNS for a zone of its own. It has users, each with a key, a
 quota and an end date, and counts what each moves. It is one static program
-with one configuration file.
+with one configuration file, and a menu for managing it from a phone's
+terminal.
 
 Novra is three repositories:
 
@@ -43,9 +44,24 @@ For the way in over DNS it also needs a domain whose DNS records you can
 change. On the machine:
 
 ```sh
+curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh | sudo sh
+```
+
+At a terminal it asks what it needs, Enter taking what is in brackets: the
+server's domain name if it has one, its certificate (its own, or one from
+Let's Encrypt for the name or for the machine's IP address), its ways in
+(TLS, XHTTP, SSH and QUIC unless you say otherwise), the first user, and
+whether NovraPanel is to manage it. Options say the same without questions:
+
+```sh
 curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh |
   sudo sh -s -- -zone t.example.com -user ali
 ```
+
+Every way takes a port that nothing else on the machine has: where a
+website has 443, TLS answers on 8443 (or another that is free), and the
+installer says which. A machine that already serves a website, or runs
+another proxy, is left as it was.
 
 `t.example.com` is the tunnel's zone: a name under your domain that is used
 for nothing else. Without `-zone` the server has the way in over TLS alone.
@@ -81,12 +97,18 @@ in, so that the links given out then keep working, and adds a first user.
 | `-zone ZONE`      | a way in over DNS, for the zone ZONE                                |
 | `-name NAME`      | the server's own name, asked for over TLS; without it, clients reach TLS by the machine's address |
 | `-no-tls`         | no way in over TLS                                                  |
-| `-acme`           | a certificate from Let's Encrypt for `-name`, which must point to the machine |
+| `-le`             | a certificate from Let's Encrypt, for `-name` or, without it, for the machine's IP address (short-lived); proven on TCP port 80, or through the files of a website there with `-webroot DIR`; the running server renews it |
+| `-webroot DIR`    | with `-le`, where port 80 has a website: its directory              |
+| `-email ADDRESS`  | with `-le`, where Let's Encrypt may write                           |
+| `-acme`           | a certificate from Let's Encrypt that the TLS way gets for itself on port 443, for `-name` |
 | `-reality SITE`   | a way in that shows everyone but the server's clients the real site SITE (`www.example.org:443`), on TCP port 443, or 8443 when TLS has 443 |
 | `-cdn NAME`       | a way in through Cloudflare (or another CDN) for NAME, a name of yours the CDN serves, on TCP port 80 |
 | `-quic`           | a way in over QUIC, on UDP port 443                                 |
 | `-quic-ports A-B` | the QUIC way on UDP ports A to B as well, which the client hops between |
 | `-quic-obfs`      | the QUIC way's packets scrambled with a password the link carries   |
+| `-xhttp`          | a way in over HTTP/2, as Xray's XHTTP, on TCP port 2053 (or another that is free) |
+| `-ssh`            | a way in that is a real SSH connection, as a censor sees it, on TCP port 2222 (or another that is free) |
+| `-yes`            | ask nothing, at a terminal too                                       |
 | `-panel PORT`     | the management API over HTTPS on TCP port PORT, for [NovraPanel](#novrapanel); prints the line to give the panel |
 | `-user NAME`      | the first user (`user1` if not given)                               |
 | `-resolver ADDR`  | a resolver for the DNS way's links; may be given more than once (`8.8.8.8` and `1.1.1.1` if not given) |
@@ -94,13 +116,13 @@ in, so that the links given out then keep working, and adds a first user.
 | `-from URL`       | where the release's files are, if not on GitHub                     |
 | `-binary FILE`    | install this file instead of fetching a release                     |
 | `-listen ADDR`    | the address to answer DNS on                                        |
-| `-tls-listen ADDR` | the address to answer TLS on (`:443`)                              |
+| `-tls-listen ADDR` | the address to answer TLS on (`:443`, or another port that is free) |
 | `-- ARGUMENTS`    | more arguments for `novra-server init`, for example `-- -allow-ports 80,443` |
 | `-uninstall`      | remove the service and the program; the key, the configuration and what users used stay |
 | `-uninstall -purge` | remove those and the user as well                                 |
 
 What shapes the configuration is used the first time only; after that,
-change users with `novra-server user` and the rest in the file.
+`novra-server` alone opens the menu, and the commands below do the same.
 
 The other ways in are for networks that block what the first two look like.
 With `-reality`, someone who connects without the key, a censor that probes
@@ -109,7 +131,19 @@ from the site itself; pick a large site that is reachable from the censored
 network and served over TLS 1.3. With `-cdn`, the clients connect to the
 CDN, which carries WebSockets to the machine: at Cloudflare, an `A` record
 for NAME with the machine's address, proxied, SSL/TLS set to Flexible and
-WebSockets on, as the installer says. With `-quic`, open the UDP ports too.
+WebSockets on, as the installer says (where port 80 here is taken, an
+Origin Rule sends the name to the port the way has). With `-quic`, open the
+UDP ports too. With `-xhttp`, the session goes over HTTP/2 requests: one
+long download and uploads beside it, as XHTTP does, which looks like a web
+application to whoever watches. With `-ssh`, the client makes a real SSH
+connection, greeted as OpenSSH greets, with the server's host key in the
+link; the session goes in an SSH channel, so a censor sees SSH, as it does
+with GOST's SSH way.
+
+Each way over TLS (TLS, reality, the CDN's and XHTTP) is in the links three
+times: with the handshake sent whole, in pieces, and in tiny pieces over the
+name it asks for, against filters that look for the name in one packet. The
+app tries them in turn and keeps the one that gets through.
 For example:
 
 ```sh
@@ -129,8 +163,9 @@ used in `/var/lib/novra-server`, the user `novra-server` and one systemd
 unit. It opens no port in any firewall and changes no other service: where
 the machine's own resolver has port 53 on loopback, as the one of systemd
 does, the server answers on the machine's address and leaves that resolver
-alone, and where another server has port 53 or 443, the installer says so
-and stops. The service may read its keys and not change them, may write its
+alone, and where another server has port 53, the installer says so and
+stops; any other port that is taken, it leaves to what has it and takes
+another. The service may read its keys and not change them, may write its
 configuration back when its users are changed, and the rest of the
 machine's files are read-only to it.
 
@@ -164,6 +199,71 @@ in powers of 1000 (`50GB` is 50,000,000,000 bytes; `50GiB` is in powers of
 1024), and count what goes up and down together. `-expires 2027-01-31`
 gives an end date (the end of that day, UTC) instead of `-days`, and
 `-expires never` takes it away.
+
+## The menu
+
+`novra-server`, alone at a terminal (or `novra-server menu`), shows a menu
+that does by number what the commands do: users and their links and QR
+codes; the ways in, their ports, a new way, one turned off; the routing;
+certificates from Let's Encrypt; NovraPanel; and the service: a restart, its
+log, an update to the newest release, uninstalling. It is made for a phone's
+SSH app, where typing a command line is slow.
+
+## Ways in and their ports
+
+```sh
+novra-server ways                    # the ways, numbered, with their ports
+novra-server ways port 2 8443        # way 2 on port 8443
+novra-server ways add ssh            # a new way, on a port that is free
+novra-server ways off 3              # and on, del
+```
+
+A way's port is in the links, so after a change give people their links
+again (`novra-server user show NAME -qr`); then restart the server.
+
+## Routing
+
+The server reaches its users' destinations from its own network unless its
+routing says otherwise, as Xray's does: some sites and addresses through a
+proxy, a SOCKS5 one such as [LightWarp](https://github.com/iprodev/LightWarp)'s pool of WARP
+connections, or an HTTP one; some nowhere; the rest directly.
+
+```sh
+novra-server routing outbound add lightwarp -server 127.0.0.1:1080
+novra-server routing rule add lightwarp -domain-suffix openai.com,chatgpt.com,geosite:netflix
+novra-server routing rule add block -domain-suffix geosite:category-ads-all
+novra-server routing rule add lightwarp -ip 1.2.3.0/24 -network udp
+novra-server routing show
+novra-server routing rule del 2
+novra-server routing default direct    # what no rule fits: direct, block or a proxy
+```
+
+The first rule that fits decides. A proxy may have several servers (`-server
+A:1080,B:1080`), used in turn, a server that does not answer left alone for
+half a minute; `-username` and `-password` where it asks for them. SOCKS5
+carries UDP too, HTTP does not. Rules by name fit where a client gives an
+address too: the server reads the name its TLS or HTTP asks for. The running
+server takes a change at once; the routing is in the configuration file
+under `"routing"`, and `routing set FILE` takes a whole one in JSON.
+
+## Certificates
+
+```sh
+novra-server cert get vpn.example.com -use all     # for the ways in and the API
+novra-server cert get 203.0.113.5                  # for the machine's IP address
+novra-server cert get vpn.example.com -challenge webroot -webroot /var/www/html
+novra-server cert list
+```
+
+Let's Encrypt checks the machine on TCP port 80, on a server of
+novra-server's own for a moment, through the files of a website that has the
+port (`-challenge webroot`), or on port 443 (`-challenge tls`). Certificates
+are kept in `/etc/novra-server/certs`, and the running server renews them
+when a third of their life is left, keeping their keys, so that the pins in
+links stay true; one for an IP address lasts about six days, and is renewed
+every few. A certificate another program renews (certbot's in
+`/etc/letsencrypt/live`) is named in the file, and the server reads it again
+as it changes.
 
 ## The configuration file
 

@@ -55,12 +55,19 @@ func about() string {
 }
 
 const usage = `usage:
+  novra-server
+      at a terminal, the menu: users, ways in, routing, certificates, the
+      panel and the service, by number
+  novra-server menu [-config FILE]
   novra-server version
   novra-server init [-config FILE] [-zone ZONE] [-resolver ADDR...] [-name NAME]
                     [-address ADDR] [-no-tls] [-acme] [-decoy HOST:PORT]
                     [-reality-target HOST[:PORT] [-reality-name NAME...] [-reality-listen ADDR]]
                     [-cdn-host NAME [-cdn-path PATH] [-cdn-listen ADDR] [-cdn-address HOST:PORT] [-cdn-tls]]
                     [-quic [-quic-listen ADDR] [-quic-ports FIRST-LAST] [-quic-obfs]]
+                    [-xhttp [-xhttp-listen ADDR] [-xhttp-path PATH] [-xhttp-host NAME] [-xhttp-mode packet-up|stream-up]]
+                    [-ssh [-ssh-listen ADDR] [-ssh-user NAME]] [-forms whole,pieces,sni]
+                    [-certificate FILE -certificate-key FILE]
                     [-user NAME] [-keyless] [-key FILE] [-api ADDR|off] [-qr]
       write a first configuration: the server's key, a certificate of its
       own, the management API on the loopback, a first user, whose link it
@@ -71,7 +78,13 @@ const usage = `usage:
       under (plain HTTP on :80, as Cloudflare's flexible mode sends it,
       unless -cdn-tls; the WebSocket's path is made at random); QUIC on UDP
       443, also on the ports -quic-ports, its packets scrambled with a
-      password made at random with -quic-obfs.
+      password made at random with -quic-obfs; XHTTP, over HTTP/2 on :2053
+      (on :8080 in plain HTTP behind a CDN for -xhttp-host); SSH, a real SSH
+      handshake that greets as OpenSSH does, on :2222. Each way over TLS is
+      offered in the forms of -forms (all three if not given): the
+      handshake whole, in pieces, and in tiny pieces over the name.
+      -certificate and -certificate-key: a certificate from files (one from
+      Let's Encrypt, say) for every way that has one.
       It never overwrites a configuration
   novra-server run [-config FILE] [-v]
       serve what the configuration says (/etc/novra-server/config.json
@@ -90,6 +103,30 @@ const usage = `usage:
       prints the line to paste into the panel (novra-api://...), which holds
       the token: keep it to yourself. -off puts the API back on the loopback
       with a new token. Restart the server after a change
+  novra-server ways [list] | port N PORT | off N | on N | del N
+  novra-server ways add tls|xhttp|ssh|quic|reality [-port PORT] [-target SITE] [-ssh-user NAME]
+      the ways in, numbered as list shows them; a new one on a free port.
+      A changed port changes the users' links: give them theirs again
+  novra-server routing [show [-json]]
+  novra-server routing outbound add TAG [-type socks5|http] -server HOST:PORT[,HOST:PORT...]
+                                        [-username NAME -password PASS]
+  novra-server routing outbound del TAG
+  novra-server routing rule add OUTBOUND [-domain D] [-domain-suffix D] [-ip CIDR|geoip:CC]
+                                         [-list L] [-port P] [-network tcp|udp] [-at N]
+  novra-server routing rule del N
+  novra-server routing default OUTBOUND
+  novra-server routing set FILE|-
+  novra-server routing clear
+      where the server reaches destinations from, as Xray's routing: rules
+      send what they fit to an outbound (direct, block, or a proxy: SOCKS5,
+      as LightWarp's, or HTTP; several servers used in turn), the first
+      rule that fits deciding; everything else goes to the default (direct)
+  novra-server cert get NAME|IP [-email E] [-challenge http|webroot|tls] [-webroot DIR]
+                        [-http-port PORT] [-staging] [-use all|tls,xhttp,quic,cdn,api]
+  novra-server cert list | renew [-force] | del NAME
+      certificates from Let's Encrypt for the server's name or its IP
+      address (about six days, renewed by the running server), kept beside
+      the configuration; -use puts one in the configuration
   novra-server keygen -key FILE
       create a private key file and print its public key
   novra-server pubkey -key FILE
@@ -131,6 +168,10 @@ func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 
 func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
+		// At a terminal, the menu; otherwise what the commands are.
+		if terminal(os.Stdin) && terminal(os.Stdout) {
+			return menuCmd(ctx, nil, os.Stdin, stdout, stderr)
+		}
 		return errUsage
 	}
 	cmd, args := args[0], args[1:]
@@ -152,11 +193,36 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return userCmd(ctx, args, stdout, stderr)
 	case "panel":
 		return panelCmd(ctx, args, stdout, stderr)
+	case "cert":
+		return certCmd(ctx, args, stdout, stderr)
+	case "routing":
+		return routingCmd(ctx, args, stdout, stderr)
+	case "ways":
+		return waysCmd(args, stdout)
+	case "menu":
+		return menuCmd(ctx, args, os.Stdin, stdout, stderr)
 	case "help", "-h", "--help":
 		_, err := fmt.Fprint(stdout, usage)
 		return err
 	}
 	return cli.Bad("there is no command %q", cmd)
+}
+
+// namesFirst lets arguments come before the options, as people write them
+// (user add ali -quota 50GB): the first n that are not options go to the
+// end, where the parser takes them.
+func namesFirst(args []string, n int) []string {
+	i := 0
+	for i < n && i < len(args) && !strings.HasPrefix(args[i], "-") {
+		i++
+	}
+	return append(append([]string(nil), args[i:]...), args[:i]...)
+}
+
+// terminal reports whether f is a terminal.
+func terminal(f *os.File) bool {
+	fi, err := f.Stat()
+	return err == nil && fi.Mode()&os.ModeCharDevice != 0
 }
 
 func newFlags(name string) *flag.FlagSet {

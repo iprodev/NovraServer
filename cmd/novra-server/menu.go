@@ -1,0 +1,409 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"bufio"
+	"context"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"strings"
+
+	"github.com/iprodev/novracore/cli"
+	"github.com/iprodev/novracore/server"
+)
+
+// installURL is where the installer of the latest release is.
+const installURL = "https://github.com/iprodev/NovraServer/releases/latest/download/install.sh"
+
+// menu is the server's menu: what the commands do, asked for by number, as
+// people who manage a server from a phone's terminal like it.
+type menu struct {
+	ctx            context.Context
+	in             *bufio.Reader
+	out, errOut    io.Writer
+	config         string
+	systemd        bool
+	done           bool
+	runCommandLine func(name string, args ...string) error
+}
+
+// menuCmd opens the menu.
+func menuCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr io.Writer) error {
+	flags := newFlags("menu")
+	config := flags.String("config", server.DefaultFile, "")
+	if err := cli.Parse(flags, args, 0, 0, ""); err != nil {
+		return err
+	}
+	if _, err := os.Stat(*config); err != nil {
+		return fmt.Errorf("%s: %w (install the server first: curl -fsSL %s | sudo sh)", *config, err, installURL)
+	}
+	_, err := exec.LookPath("systemctl")
+	m := &menu{ctx: ctx, in: bufio.NewReader(stdin), out: stdout, errOut: stderr, config: *config, systemd: err == nil,
+		runCommandLine: func(name string, args ...string) error {
+			cmd := exec.CommandContext(ctx, name, args...)
+			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
+			return cmd.Run()
+		}}
+	return m.run()
+}
+
+// ask asks a question; def is the answer if none is given. At the end of
+// the input the menu closes.
+func (m *menu) ask(question, def string) string {
+	if def != "" {
+		fmt.Fprintf(m.out, "%s [%s]: ", question, def)
+	} else {
+		fmt.Fprintf(m.out, "%s: ", question)
+	}
+	line, err := m.in.ReadString('\n')
+	if err != nil && line == "" {
+		m.done = true
+		fmt.Fprintln(m.out)
+		return ""
+	}
+	line = strings.TrimSpace(line)
+	if line == "" {
+		return def
+	}
+	return line
+}
+
+func (m *menu) yes(question string) bool {
+	a := strings.ToLower(m.ask(question+" (y/n)", "n"))
+	return a == "y" || a == "yes"
+}
+
+// do runs one of the program's commands, and says what went wrong.
+func (m *menu) do(args ...string) {
+	args = append(args, "-config", m.config)
+	if err := dispatch(m.ctx, args, m.out, m.errOut); err != nil {
+		fmt.Fprintln(m.errOut, "novra-server:", strings.TrimPrefix(err.Error(), cli.ErrUsage.Error()+": "))
+	}
+}
+
+// choose shows the items and reads which one is wanted.
+func (m *menu) choose(title string, items []string) string {
+	fmt.Fprintf(m.out, "\n%s\n", title)
+	for i, item := range items {
+		fmt.Fprintf(m.out, "  %2d. %s\n", i+1, item)
+	}
+	fmt.Fprintf(m.out, "   0. %s\n", "Back")
+	return m.ask("Choose", "")
+}
+
+func (m *menu) run() error {
+	for !m.done {
+		fmt.Fprintf(m.out, "\n%s\n", about())
+		if m.systemd {
+			state, _ := exec.Command("systemctl", "is-active", "novra-server").Output()
+			fmt.Fprintf(m.out, "The service: %s\n", strings.TrimSpace(string(state)))
+		}
+		fmt.Fprintln(m.out, `
+  1. Users
+  2. Ways in, and their ports
+  3. Routing: sites and addresses through a proxy (LightWarp)
+  4. Certificates from Let's Encrypt
+  5. NovraPanel: let it manage this server
+  6. The service: restart, its log, update, uninstall
+  0. Leave`)
+		switch m.ask("Choose", "") {
+		case "1":
+			m.users()
+		case "2":
+			m.ways()
+		case "3":
+			m.routing()
+		case "4":
+			m.certificates()
+		case "5":
+			m.panel()
+		case "6":
+			m.service()
+		case "0", "q", "exit":
+			return nil
+		case "":
+		default:
+			fmt.Fprintln(m.out, "Give a number from the list.")
+		}
+	}
+	return nil
+}
+
+func (m *menu) users() {
+	for !m.done {
+		switch m.choose("Users", []string{"List them, with what they used", "Add one", "Show one's link and QR code", "Change one (quota, days, on or off, a new key)", "Delete one"}) {
+		case "1":
+			m.do("user", "list")
+		case "2":
+			name := m.ask("The new user's name", "")
+			if name == "" {
+				continue
+			}
+			args := []string{"user", "add", name, "-qr"}
+			if q := m.ask("Quota (50GB, 1TB; none for no limit)", ""); q != "" {
+				args = append(args, "-quota", q)
+			}
+			if d := m.ask("Days it lasts (none for no end)", ""); d != "" {
+				args = append(args, "-days", d)
+			}
+			m.do(args...)
+		case "3":
+			if name := m.ask("Whose link", ""); name != "" {
+				m.do("user", "show", name, "-qr")
+			}
+		case "4":
+			name := m.ask("Which user", "")
+			if name == "" {
+				continue
+			}
+			args := []string{"user", "set", name}
+			if q := m.ask("New quota (none to keep it)", ""); q != "" {
+				args = append(args, "-quota", q)
+			}
+			if d := m.ask("Days from now (none to keep them)", ""); d != "" {
+				args = append(args, "-days", d)
+			}
+			switch strings.ToLower(m.ask("On or off (none to keep it)", "")) {
+			case "on":
+				args = append(args, "-on")
+			case "off":
+				args = append(args, "-off")
+			}
+			if m.yes("Start what they used again from zero?") {
+				args = append(args, "-reset")
+			}
+			if m.yes("A new key, so that the old link stops working?") {
+				args = append(args, "-new-key")
+			}
+			m.do(args...)
+		case "5":
+			if name := m.ask("Whom to delete", ""); name != "" && m.yes("Delete "+name+"? Their link stops working") {
+				m.do("user", "del", name)
+			}
+		case "0", "":
+			return
+		}
+	}
+}
+
+func (m *menu) ways() {
+	for !m.done {
+		switch m.choose("Ways in", []string{"List them, with their ports", "Change a way's port", "Add a way (tls, xhttp, ssh, quic, reality)", "Turn a way off or on", "Remove a way"}) {
+		case "1":
+			m.do("ways", "list")
+		case "2":
+			m.do("ways", "list")
+			n := m.ask("Which way (its number)", "")
+			port := m.ask("The new port", "")
+			if n != "" && port != "" {
+				m.do("ways", "port", n, port)
+				m.offerRestart()
+			}
+		case "3":
+			kind := m.ask("Which (tls, xhttp, ssh, quic, reality)", "xhttp")
+			args := []string{"ways", "add", kind}
+			if kind == server.InboundReality {
+				args = append(args, "-target", m.ask("The real site it looks like", "www.microsoft.com"))
+			}
+			if p := m.ask("Its port (none: one that is free)", ""); p != "" {
+				args = append(args, "-port", p)
+			}
+			m.do(args...)
+			m.offerRestart()
+		case "4":
+			m.do("ways", "list")
+			n := m.ask("Which way (its number)", "")
+			if n == "" {
+				continue
+			}
+			if strings.ToLower(m.ask("On or off", "off")) == "on" {
+				m.do("ways", "on", n)
+			} else {
+				m.do("ways", "off", n)
+			}
+			m.offerRestart()
+		case "5":
+			m.do("ways", "list")
+			if n := m.ask("Which way to remove (its number)", ""); n != "" && m.yes("Remove way "+n+"?") {
+				m.do("ways", "del", n)
+				m.offerRestart()
+			}
+		case "0", "":
+			return
+		}
+	}
+}
+
+func (m *menu) routing() {
+	for !m.done {
+		switch m.choose("Routing", []string{
+			"Show it",
+			"Add a proxy (SOCKS5 or HTTP, such as LightWarp's)",
+			"Send sites or addresses through a proxy, or block them (a rule)",
+			"Remove a rule",
+			"Remove a proxy",
+			"Where everything else goes (direct, block, or a proxy)",
+			"Remove all routing",
+		}) {
+		case "1":
+			m.do("routing", "show")
+		case "2":
+			tag := m.ask("Its name (letters, digits, - and _)", "lightwarp")
+			kind := m.ask("socks5 or http", "socks5")
+			servers := m.ask("Its address, host:port; several with commas, used in turn", "127.0.0.1:1080")
+			args := []string{"routing", "outbound", "add", tag, "-type", kind, "-server", servers}
+			if u := m.ask("Its username (none if it asks for none)", ""); u != "" {
+				args = append(args, "-username", u, "-password", m.ask("Its password", ""))
+			}
+			m.do(args...)
+		case "3":
+			out := m.ask("Where they go: a proxy's name, direct or block", "lightwarp")
+			args := []string{"routing", "rule", "add", out}
+			fmt.Fprintln(m.out, "What it fits; leave out what you do not need. Several with commas.")
+			if v := m.ask("Domains and the names under them (openai.com, geosite:google)", ""); v != "" {
+				args = append(args, "-domain-suffix", v)
+			}
+			if v := m.ask("Addresses (1.2.3.4, 10.0.0.0/8, geoip:ir)", ""); v != "" {
+				args = append(args, "-ip", v)
+			}
+			if v := m.ask("Lists (ir, private)", ""); v != "" {
+				args = append(args, "-list", v)
+			}
+			if v := m.ask("Ports (443, 8000-8100)", ""); v != "" {
+				args = append(args, "-port", v)
+			}
+			if v := m.ask("Network (tcp or udp; none for both)", ""); v != "" {
+				args = append(args, "-network", v)
+			}
+			m.do(args...)
+		case "4":
+			m.do("routing", "show")
+			if n := m.ask("Which rule (its number)", ""); n != "" {
+				m.do("routing", "rule", "del", n)
+			}
+		case "5":
+			m.do("routing", "show")
+			if tag := m.ask("Which proxy (its name); its rules go too", ""); tag != "" {
+				m.do("routing", "outbound", "del", tag)
+			}
+		case "6":
+			m.do("routing", "default", m.ask("direct, block, or a proxy's name", server.OutboundDirect))
+		case "7":
+			if m.yes("Remove every rule and proxy?") {
+				m.do("routing", "clear")
+			}
+		case "0", "":
+			return
+		}
+	}
+}
+
+func (m *menu) certificates() {
+	for !m.done {
+		switch m.choose("Certificates from Let's Encrypt", []string{
+			"Get one for a domain name (it must point to this machine)",
+			"Get one for this machine's IP address (about six days; renewed by the server)",
+			"List them",
+			"Renew them now",
+		}) {
+		case "1", "2":
+			var name string
+			if m.done {
+				return
+			}
+			f, err := server.ReadFile(m.config)
+			if err != nil {
+				fmt.Fprintln(m.errOut, "novra-server:", err)
+				continue
+			}
+			host := serverHost(f)
+			name = m.ask("For which name or address", host)
+			if name == "" {
+				continue
+			}
+			args := []string{"cert", "get", name}
+			switch m.ask("Proven by: 1. HTTP on port 80 (it must be free)  2. TLS on port 443 (free)  3. a website on port 80 (its directory)", "1") {
+			case "2":
+				args = append(args, "-challenge", "tls")
+			case "3":
+				args = append(args, "-challenge", "webroot", "-webroot", m.ask("The website's directory", "/var/www/html"))
+			default:
+				args = append(args, "-challenge", "http")
+			}
+			if e := m.ask("An email for Let's Encrypt's notices (none is fine)", ""); e != "" {
+				args = append(args, "-email", e)
+			}
+			if m.yes("Use it for the ways in over TLS and for the API?") {
+				args = append(args, "-use", "all")
+			}
+			m.do(args...)
+			m.offerRestart()
+		case "3":
+			m.do("cert", "list")
+		case "4":
+			m.do("cert", "renew", "-force")
+		case "0", "":
+			return
+		}
+	}
+}
+
+func (m *menu) panel() {
+	for !m.done {
+		switch m.choose("NovraPanel", []string{"Let it manage this server: the API on a port, and the line to paste into the panel", "Show the line again", "Stop it: the API back on the loopback, with a new token"}) {
+		case "1":
+			port := m.ask("The API's port", fmt.Sprint(freePort("tcp", 8090, 8091, 9090)))
+			m.do("panel", "-listen", port)
+			m.offerRestart()
+		case "2":
+			m.do("panel")
+		case "3":
+			if m.yes("Stop the panel managing this server?") {
+				m.do("panel", "-off")
+				m.offerRestart()
+			}
+		case "0", "":
+			return
+		}
+	}
+}
+
+func (m *menu) service() {
+	for !m.done {
+		switch m.choose("The service", []string{"Restart it", "Its last log lines", "Update to the latest release (users and settings stay)", "Uninstall (the key, settings and users stay)"}) {
+		case "1":
+			m.restart()
+		case "2":
+			m.system("journalctl", "-u", "novra-server", "-n", "40", "--no-pager")
+		case "3":
+			m.system("sh", "-c", "curl -fsSL "+installURL+" | sh")
+		case "4":
+			if m.yes("Uninstall novra-server?") {
+				m.system("sh", "-c", "curl -fsSL "+installURL+" | sh -s -- -uninstall")
+				m.done = true
+			}
+		case "0", "":
+			return
+		}
+	}
+}
+
+// offerRestart asks to restart the server, for it to take a change in.
+func (m *menu) offerRestart() {
+	if m.systemd && m.yes("Restart the server now?") {
+		m.restart()
+	}
+}
+
+func (m *menu) restart() {
+	m.system("systemctl", "restart", "novra-server")
+}
+
+func (m *menu) system(name string, args ...string) {
+	if err := m.runCommandLine(name, args...); err != nil {
+		fmt.Fprintf(m.errOut, "%s: %v\n", name, err)
+	}
+}

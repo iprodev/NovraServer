@@ -85,8 +85,8 @@ func panelCmd(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	}
 
 	dir := filepath.Dir(*config)
-	certFile := filepath.Join(dir, server.APICertFile)
-	if _, err := os.Stat(certFile); errors.Is(err, os.ErrNotExist) {
+	certFile := apiCertFile(*config, f.API)
+	if _, err := os.Stat(certFile); errors.Is(err, os.ErrNotExist) && f.API.Certificate == "" {
 		if _, _, err := server.APICertificate(dir); err != nil {
 			return fmt.Errorf("the API's certificate: %w", err)
 		}

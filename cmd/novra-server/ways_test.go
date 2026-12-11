@@ -1,0 +1,333 @@
+// SPDX-License-Identifier: AGPL-3.0-or-later
+
+package main
+
+import (
+	"bufio"
+	"bytes"
+	"compress/flate"
+	"context"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/iprodev/novracore/certs"
+	"github.com/iprodev/novracore/server"
+)
+
+// The XHTTP and SSH ways, the forms of the handshake, and certificate
+// files, as init writes them.
+func TestInitXHTTPAndSSH(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.json")
+	status, out, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-user", "hemn", "-api", "off",
+		"-xhttp", "-ssh", "-forms", "whole,sni")
+	if status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	f, err := server.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Inbounds) != 3 {
+		t.Fatalf("the ways: %+v", f.Inbounds)
+	}
+	tl, x, s := f.Inbounds[0], f.Inbounds[1], f.Inbounds[2]
+	if strings.Join(tl.Forms, ",") != "whole,sni" {
+		t.Errorf("tls: %+v", tl)
+	}
+	if x.Type != server.InboundXHTTP || x.Listen != ":2053" || x.Address != "203.0.113.7:2053" || len(x.Path) != 17 {
+		t.Errorf("xhttp: %+v", x)
+	}
+	if s.Type != server.InboundSSH || s.Listen != ":2222" || s.Address != "203.0.113.7:2222" || s.User != "ubuntu" || len(s.Secret) != 32 {
+		t.Errorf("ssh: %+v", s)
+	}
+	if link := linkIn(t, out); link == "" {
+		t.Fatal("no link")
+	}
+	s2, err := server.Open(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := s2.UserLink("hemn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names, want := sessionsOf(t, link), "tls:whole tls:sni xhttp:whole xhttp:sni ssh"; names != want {
+		t.Errorf("the link's ways: %s, not %s", names, want)
+	}
+
+	// XHTTP through a CDN: plain HTTP on a port Cloudflare passes on.
+	cdn := filepath.Join(t.TempDir(), "config.json")
+	if status, _, stderr := execute("init", "-config", cdn, "-no-tls", "-api", "off", "-xhttp-host", "cdn.example.com"); status != 0 {
+		t.Fatalf("init xhttp through a CDN: %d %s", status, stderr)
+	}
+	f, _ = server.ReadFile(cdn)
+	if len(f.Inbounds) != 1 || f.Inbounds[0].Listen != ":8080" || f.Inbounds[0].Host != "cdn.example.com" {
+		t.Errorf("xhttp through a CDN: %+v", f.Inbounds)
+	}
+
+	// A certificate from files, for every way that has one.
+	files := filepath.Join(t.TempDir(), "config.json")
+	certPEM, keyPEM, _ := server.MakeSelfCertificate("novra.example", time.Now())
+	os.WriteFile(filepath.Join(dir, "le.crt"), certPEM, 0o644)
+	os.WriteFile(filepath.Join(dir, "le.key"), keyPEM, 0o600)
+	if status, _, stderr := execute("init", "-config", files, "-name", "novra.example", "-api", "off", "-xhttp", "-quic",
+		"-certificate", filepath.Join(dir, "le.crt"), "-certificate-key", filepath.Join(dir, "le.key")); status != 0 {
+		t.Fatalf("init with a certificate's files: %d %s", status, stderr)
+	}
+	f, _ = server.ReadFile(files)
+	for _, in := range f.Inbounds {
+		if in.Certificate != filepath.Join(dir, "le.crt") || in.CertificateKey != filepath.Join(dir, "le.key") {
+			t.Errorf("%s: %q %q", in.Type, in.Certificate, in.CertificateKey)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(filepath.Dir(files), server.SelfCertFile)); err == nil {
+		t.Error("a certificate of the server's own was made as well")
+	}
+	if status, _, _ := execute("init", "-config", filepath.Join(t.TempDir(), "c.json"), "-name", "a.example", "-certificate", "x.crt"); status != 2 {
+		t.Error("a certificate without its key")
+	}
+}
+
+// sessionsOf names the sessions of a link's chains, with the form of their
+// handshake.
+func sessionsOf(t *testing.T, link string) string {
+	t.Helper()
+	compressed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(link, "novra://"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := io.ReadAll(flate.NewReader(bytes.NewReader(compressed)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Chains []struct {
+			Session struct {
+				Type     string
+				Fragment json.RawMessage
+			}
+		}
+	}
+	if err := json.Unmarshal(raw, &p); err != nil {
+		t.Fatal(err)
+	}
+	var names []string
+	for _, c := range p.Chains {
+		name := c.Session.Type
+		switch f := string(c.Session.Fragment); {
+		case f == "false":
+			name += ":whole"
+		case f == "true":
+			name += ":pieces"
+		case strings.Contains(f, "name_only"):
+			name += ":sni"
+		}
+		names = append(names, name)
+	}
+	return strings.Join(names, " ")
+}
+
+// The ways in: listed, a port changed (and the links with it), turned off
+// and on, one added on a free port, one removed.
+func TestWays(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-api", "off", "-tls-listen", ":443", "-quic"); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	status, out, stderr := execute("ways", "-config", config)
+	if status != 0 || !strings.Contains(out, "tcp :443") || !strings.Contains(out, "udp :443") {
+		t.Fatalf("ways: %d %s %s", status, out, stderr)
+	}
+	port := freePort("tcp", 0)
+	if status, out, stderr := execute("ways", "port", "tls", fmt.Sprint(port), "-config", config); status != 0 || !strings.Contains(out, "give them theirs again") {
+		t.Fatalf("ways port: %d %s %s", status, out, stderr)
+	}
+	f, _ := server.ReadFile(config)
+	if f.Inbounds[0].Listen != fmt.Sprintf(":%d", port) || f.Inbounds[0].Address != "203.0.113.7" {
+		t.Errorf("the port moved: %+v", f.Inbounds[0])
+	}
+	if status, _, _ := execute("ways", "off", "2", "-config", config); status != 0 {
+		t.Fatal("ways off")
+	}
+	if f, _ := server.ReadFile(config); !f.Inbounds[1].Disabled {
+		t.Error("the way is not off")
+	}
+	execute("ways", "on", "2", "-config", config)
+	if status, out, stderr := execute("ways", "add", "ssh", "-config", config); status != 0 || !strings.Contains(out, "Added ssh") {
+		t.Fatalf("ways add ssh: %d %s %s", status, out, stderr)
+	}
+	f, _ = server.ReadFile(config)
+	if len(f.Inbounds) != 3 || f.Inbounds[2].Type != server.InboundSSH || f.Inbounds[2].Disabled || f.Inbounds[1].Disabled {
+		t.Fatalf("after add: %+v", f.Inbounds)
+	}
+	if status, _, _ := execute("ways", "add", "vmess", "-config", config); status != 2 {
+		t.Error("a way there is no such thing as")
+	}
+	if status, _, _ := execute("ways", "del", "3", "-config", config); status != 0 {
+		t.Fatal("ways del")
+	}
+	if f, _ := server.ReadFile(config); len(f.Inbounds) != 2 {
+		t.Errorf("after del: %+v", f.Inbounds)
+	}
+	if status, _, stderr := execute("ways", "port", "dns", "53", "-config", config); status == 0 {
+		t.Errorf("a way that is not there: %s", stderr)
+	}
+}
+
+// Routing, in the file: proxies, rules, what everything else does; a proxy
+// removed takes its rules with it.
+func TestRoutingCommands(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-api", "off"); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	steps := [][]string{
+		{"routing", "outbound", "add", "lightwarp", "-server", "127.0.0.1:1080,127.0.0.1:1081", "-username", "hemn", "-password", "s3cret"},
+		{"routing", "outbound", "add", "office", "-type", "http", "-server", "10.0.0.1:3128"},
+		{"routing", "rule", "add", "lightwarp", "-domain-suffix", "openai.com,chatgpt.com"},
+		{"routing", "rule", "add", "office", "-ip", "10.0.0.0/8"},
+		{"routing", "rule", "add", "block", "-domain-suffix", "geosite:category-ads-all", "-at", "1"},
+		{"routing", "default", "direct"},
+	}
+	for _, step := range steps {
+		if status, _, stderr := execute(append(step, "-config", config)...); status != 0 {
+			t.Fatalf("%v: %d %s", step, status, stderr)
+		}
+	}
+	status, out, _ := execute("routing", "show", "-config", config)
+	for _, want := range []string{"lightwarp: socks5 127.0.0.1:1080, 127.0.0.1:1081 (as hemn)", "1. domain geosite:category-ads-all -> block", "2. domain-suffix openai.com,chatgpt.com -> lightwarp", "3. ip 10.0.0.0/8 -> office", "Everything else -> direct"} {
+		if status != 0 || !strings.Contains(out, want) {
+			t.Errorf("routing show does not say %q:\n%s", want, out)
+		}
+	}
+	if status, _, _ := execute("routing", "rule", "add", "nowhere", "-domain", "x.com", "-config", config); status == 0 {
+		t.Error("a rule to an outbound there is not")
+	}
+	execute("routing", "outbound", "del", "office", "-config", config)
+	execute("routing", "rule", "del", "1", "-config", config)
+	f, _ := server.ReadFile(config)
+	if f.Routing == nil || len(f.Routing.Rules) != 1 || len(f.Routing.Outbounds) != 1 || f.Routing.Rules[0].Outbound != "lightwarp" {
+		t.Errorf("after the removals: %+v", f.Routing)
+	}
+	execute("routing", "clear", "-config", config)
+	if f, _ := server.ReadFile(config); f.Routing != nil {
+		t.Errorf("cleared: %+v", f.Routing)
+	}
+}
+
+// The running server's routing changes through its API, and the server
+// takes it at once.
+func TestRoutingThroughTheAPI(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	api := fmt.Sprintf("127.0.0.1:%d", freePort("tcp", 0))
+	tlsPort := freePort("tcp", 0)
+	if status, _, stderr := execute("init", "-config", config, "-address", fmt.Sprintf("127.0.0.1:%d", tlsPort), "-tls-listen", fmt.Sprintf("127.0.0.1:%d", tlsPort), "-api", api); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	s, err := server.Open(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	for range 100 {
+		if c, _ := runningAPI(ctx, config, s.File()); c != nil {
+			break
+		}
+	}
+	if status, _, stderr := execute("routing", "default", "block", "-config", config); status != 0 || strings.Contains(stderr, "reload") {
+		t.Fatalf("routing default: %d %s", status, stderr)
+	}
+	if r := s.Routing(); r.Default != "block" {
+		t.Errorf("the running server's routing: %+v", r)
+	}
+}
+
+// A certificate is put in the configuration for the ways that have one, and
+// the API; plain HTTP from a CDN keeps none.
+func TestUseCertificate(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-xhttp", "-cdn-host", "cdn.example.com", "-quic"); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	execute("panel", "-config", config, "-listen", fmt.Sprint(freePort("tcp", 0)))
+	c := certs.Certificate{Name: "novra.example", CertFile: "/etc/novra-server/certs/novra.example/cert.pem", KeyFile: "/etc/novra-server/certs/novra.example/key.pem"}
+	var out strings.Builder
+	if err := useCertificate(config, c, "all", &out); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := server.ReadFile(config)
+	for _, in := range f.Inbounds {
+		has := in.Certificate == c.CertFile
+		if has == (in.Type == server.InboundCDN) {
+			t.Errorf("%s: %q", in.Type, in.Certificate)
+		}
+	}
+	if f.Inbounds[0].Name != "novra.example" || f.API.Certificate != c.CertFile {
+		t.Errorf("tls's name, the API: %q %+v", f.Inbounds[0].Name, f.API)
+	}
+	if !strings.Contains(out.String(), "tls, xhttp, quic, api") {
+		t.Errorf("what it says: %s", out.String())
+	}
+	if status, out, _ := execute("cert", "list", "-config", config); status != 0 || !strings.Contains(out, "No certificates") {
+		t.Errorf("cert list: %d %s", status, out)
+	}
+	if status, _, _ := execute("cert", "get", "localhost", "-config", config); status != 2 {
+		t.Error("a name that is not a domain")
+	}
+}
+
+// The menu: users, ways and routing by number, as people use it from a
+// phone.
+func TestMenu(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-api", "off", "-user", "hemn"); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	input := strings.Join([]string{
+		"1", "2", "ali", "50GB", "30", // users: add ali
+		"1", "0", // list, back
+		"2", "3", "ssh", "", // ways: add ssh on a free port
+		"0",
+		"3", "2", "lightwarp", "socks5", "127.0.0.1:1080", "", // routing: a proxy
+		"3", "lightwarp", "openai.com", "", "", "", "", // a rule
+		"1", "0", // show, back
+		"9", // not on the list
+		"0",
+	}, "\n") + "\n"
+	var out, errOut strings.Builder
+	var ran []string
+	m := &menu{ctx: context.Background(), in: bufio.NewReader(strings.NewReader(input)), out: &out, errOut: &errOut, config: config,
+		runCommandLine: func(name string, args ...string) error { ran = append(ran, name); return nil }}
+	if err := m.run(); err != nil {
+		t.Fatal(err)
+	}
+	f, _ := server.ReadFile(config)
+	if _, ok := f.User("ali"); !ok {
+		t.Errorf("ali was not added:\n%s\n%s", out.String(), errOut.String())
+	}
+	if len(f.Inbounds) != 2 || f.Inbounds[1].Type != server.InboundSSH {
+		t.Errorf("the ssh way was not added: %+v", f.Inbounds)
+	}
+	if f.Routing == nil || len(f.Routing.Rules) != 1 || f.Routing.Rules[0].DomainSuffix[0] != "openai.com" {
+		t.Errorf("the routing: %+v\n%s", f.Routing, errOut.String())
+	}
+	for _, want := range []string{"Give a number from the list.", "domain-suffix openai.com -> lightwarp", "ali"} {
+		if !strings.Contains(out.String(), want) {
+			t.Errorf("the menu did not say %q", want)
+		}
+	}
+	if len(ran) != 0 {
+		t.Errorf("ran %v without systemd", ran)
+	}
+}
