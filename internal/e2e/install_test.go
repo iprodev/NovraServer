@@ -535,6 +535,31 @@ func TestInstaller(t *testing.T) {
 	}
 	connects(link)
 
+	// A run where something else took the management API's port since:
+	// the API moves to a free one, and the server comes up, its users
+	// reached through it.
+	t.Log("— the API's port taken")
+	apiAt := strings.TrimSpace(b.must("api", exec.Command(installedProgram, "api")))
+	sh("systemctl stop novra-server")
+	holder, err := net.Listen("tcp", apiAt)
+	if err != nil {
+		t.Fatalf("holding %s: %v", apiAt, err)
+	}
+	out, complaints, err = install(append(fromFile, narrowed...)...)
+	holder.Close()
+	if err != nil {
+		t.Fatalf("a run with the API's port taken: %v\n%s\n%s", err, out, complaints)
+	}
+	_, apiPort, _ := net.SplitHostPort(apiAt)
+	has("the run with the API's port taken", out, "TCP port "+apiPort+" is taken here", "the management API answers on port")
+	if moved := strings.TrimSpace(b.must("api", exec.Command(installedProgram, "api"))); moved == apiAt {
+		t.Errorf("the API is still on %s", moved)
+	}
+	if list := b.must("user list", exec.Command(installedProgram, "user", "list")); !strings.Contains(list, "ali") {
+		t.Errorf("the users through the moved API:\n%s", list)
+	}
+	connects(link)
+
 	// A run with -panel: the management API over HTTPS on that port, with
 	// a certificate the server may read, and a line for NovraPanel, which
 	// reaches the server as the line says.

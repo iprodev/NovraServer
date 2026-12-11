@@ -333,10 +333,36 @@ main() {
 		*) fail "there is no option $1 (-help lists them)" ;;
 		esac
 	done
-	# At a terminal, the first time, with nothing said of the server: what
-	# it needs is asked.
+	# At a terminal, where a server is installed already, with nothing said
+	# of what to do: whether to bring it up to date, set it up again from the
+	# start, or remove it.
+	again=
+	if [ -z "$removing$yes" ] && [ -e "$CONFIG" ] && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
+		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary" ] && [ -n "$tls" ] &&
+		(: < /dev/tty) 2> /dev/null; then
+		installed=$("$BIN" version 2> /dev/null) || installed="a program that does not run here"
+		state=stopped
+		if systemctl is-active --quiet "$SERVICE" 2> /dev/null; then state=running; fi
+		say "novra-server is installed here: $installed, $state."
+		say "  1. bring it up to date: the newest release, its configuration, users and links as they are"
+		say "  2. set it up again from the start, with the questions of a first install;"
+		say "     the users' links stop working (what is there now is kept beside it)"
+		say "  3. remove it; its key, configuration and users stay in $DIR"
+		say "  4. remove it with everything"
+		ask "Which" 1
+		case "$answer" in
+		1) ;;
+		2) again=yes ;;
+		3) removing=yes ;;
+		4) removing=yes purging=yes ;;
+		*) fail "there is no choice $answer" ;;
+		esac
+		say
+	fi
+	# At a terminal, the first time, with nothing said of the server, or set
+	# up again: what it needs is asked.
 	lename=
-	if [ -z "$removing$yes" ] && [ ! -e "$CONFIG" ] && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
+	if [ -z "$removing$yes" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
 		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary" ] && [ -n "$tls" ] &&
 		(: < /dev/tty) 2> /dev/null; then
 		address=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
@@ -478,6 +504,14 @@ main() {
 	# This machine's address on the network it reaches the world by.
 	address=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
 
+	# Set up again: what was there goes aside, kept, before anything new
+	# is written. Its users' links no longer reach the server.
+	if [ -n "$again" ]; then
+		aside=$DIR.before-$(date +%Y%m%d-%H%M%S)
+		mv "$DIR" "$aside"
+		say "What was in $DIR is kept in $aside."
+	fi
+
 	# A server set up before the configuration file: its zone, from its
 	# unit, and its key, which the links given out then hold.
 	before=
@@ -570,6 +604,19 @@ main() {
 		freeport t 8090 8091 8092 8093 8094
 		taken_note "the management API" 8090 "$port" t
 		apilisten=127.0.0.1:$port
+	else
+		# A server installed before: its management API, where something
+		# else has taken its port since, or had it then, moves to one that
+		# is free, as the ways it has keep theirs.
+		apiat=$("$BIN.new" api -config "$CONFIG" 2> /dev/null) || apiat=
+		apiport=${apiat##*:}
+		case "$apiport" in '' | *[!0-9]*) apiport= ;; esac
+		if [ -n "$apiport" ] && [ -n "$(listening t "$apiport")" ]; then
+			freeport t 8090 8091 8092 8093 8094
+			taken_note "the management API" "$apiport" "$port" t
+			"$BIN.new" api -config "$CONFIG" -listen "${apiat%:*}:$port" > /dev/null 2>&1 ||
+				fail "the management API could not be moved to port $port"
+		fi
 	fi
 	# The panel's port, where something else has it: another.
 	if [ -n "$panel" ] && [ -n "$(listening t "$panel")" ]; then

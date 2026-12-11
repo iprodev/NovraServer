@@ -348,3 +348,27 @@ func TestPanel(t *testing.T) {
 		t.Errorf("a bad -listen: %d %s", status, stderr)
 	}
 }
+
+func TestAPIAddress(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.json")
+	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-tls-listen", "127.0.0.1:0",
+		"-user", "hemn", "-state", filepath.Join(dir, "state.json"), "-api", "127.0.0.1:8090"); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	if status, out, _ := execute("api", "-config", config); status != 0 || strings.TrimSpace(out) != "127.0.0.1:8090" {
+		t.Fatalf("api: %d %q", status, out)
+	}
+	status, out, stderr := execute("api", "-config", config, "-listen", "127.0.0.1:8091")
+	if status != 0 || strings.TrimSpace(out) != "127.0.0.1:8091" || !strings.Contains(stderr, "Restart the server") {
+		t.Fatalf("api -listen: %d %q %q", status, out, stderr)
+	}
+	if f, err := server.ReadFile(config); err != nil || f.API.Listen != "127.0.0.1:8091" {
+		t.Fatalf("the file: %+v %v", f.API, err)
+	}
+	for _, bad := range []string{"0.0.0.0:8091", "8091", "127.0.0.1:0", "127.0.0.1:99999"} {
+		if status, _, _ := execute("api", "-config", config, "-listen", bad); status != 2 {
+			t.Errorf("-listen %s: %d", bad, status)
+		}
+	}
+}

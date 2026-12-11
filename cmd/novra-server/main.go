@@ -103,6 +103,9 @@ const usage = `usage:
       prints the line to paste into the panel (novra-api://...), which holds
       the token: keep it to yourself. -off puts the API back on the loopback
       with a new token. Restart the server after a change
+  novra-server api [-config FILE] [-listen ADDR]
+      where the management API listens; -listen moves it, as where something
+      else has taken its port. Restart the server after a change
   novra-server ways [list] | port N PORT | off N | on N | del N
   novra-server ways add tls|xhttp|ssh|quic|reality [-port PORT] [-target SITE] [-ssh-user NAME]
       the ways in, numbered as list shows them; a new one on a free port.
@@ -193,6 +196,8 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return userCmd(ctx, args, stdout, stderr)
 	case "panel":
 		return panelCmd(ctx, args, stdout, stderr)
+	case "api":
+		return apiCmd(args, stdout, stderr)
 	case "cert":
 		return certCmd(ctx, args, stdout, stderr)
 	case "routing":
