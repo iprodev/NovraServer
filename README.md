@@ -398,6 +398,7 @@ what a panel can be built on.
 | `GET /api/system` | the machine: processors, memory, swap, disk, load, uptime, network (in all and per second), sockets, the server's own process |
 | `GET`, `PUT /api/routing` | the routing |
 | `POST /api/reload` | read the file again |
+| `GET /api/reports?since=` | how the ways did for the apps that connected, after `since` (RFC 3339): each report with its time, user, country, the app's mobile network and every way it tried; the last 5,000 are kept in `reports.json` beside the state file, never the address they came from |
 
 A failure is `{"error": "…"}`, with 400, 401, 404 or 409. A change to a way
 that cannot start (its port taken, say) is undone, and said so with 409.
