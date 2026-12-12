@@ -431,6 +431,7 @@ what a panel can be built on.
 | `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs"}`; on a free port of those usual for its type if no `port`; it serves at once |
 | `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`) |
 | `DELETE /api/inbounds/N` | take way N away |
+| `PUT /api/inbounds/order` | put the ways in another order: `{"order": [N, …]}`, every way's number once, the first first; the links list the ways in this order, and the apps try them from the first; nothing restarts |
 | `PUT /api/address` | where clients reach the machine: `{"address", "ways"}`; `ways` true moves every way there |
 | `GET /api/system` | the machine: processors, memory, swap, disk, load, uptime, network (in all and per second), sockets, the server's own process |
 | `GET`, `PUT /api/routing` | the routing |
