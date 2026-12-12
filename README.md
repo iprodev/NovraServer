@@ -429,6 +429,7 @@ what a panel can be built on.
 | `GET /api/users/NAME` | one user, and the link |
 | `PATCH /api/users/NAME` | change a user: `quota`, `expires`, `add_days`, `disabled`, `devices`, `note`, `reset`, `new_key`, `key` |
 | `DELETE /api/users/NAME` | remove a user |
+| `POST /api/users/batch` | many changes at once, the file written once: `{"add": [users as POST takes them], "change": [{"name", …as PATCH takes it}], "delete": ["NAME", …]}`, at most 20,000; each is made or turned down on its own, and said: `{"results": [{"op", "name", "ok", "error", "user"}]}`. NovraPanel sends its changes this way |
 | `GET /api/users/NAME/link` | the link (409 while the server has no way in) |
 | `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off` |
 | `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs"}`; on a free port of those usual for its type if no `port`; it serves at once |
