@@ -47,29 +47,36 @@ change. On the machine:
 curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh | sudo sh
 ```
 
-At a terminal it asks what it needs, Enter taking what is in brackets: the
-server's domain name if it has one, its certificate (its own, or one from
-Let's Encrypt for the name or for the machine's IP address), its ways in
-(TLS, XHTTP, SSH and QUIC unless you say otherwise), the first user, and
-whether NovraPanel is to manage it. Options say the same without questions:
+It asks nothing. The server gets ways in over TLS, XHTTP, SSH and QUIC, each
+on its usual port or another that is free, and a first user, `user1`, whose
+link and QR code it prints. Options shape it otherwise:
 
 ```sh
 curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh |
   sudo sh -s -- -zone t.example.com -user ali
 ```
 
-To set the server up from [NovraPanel](#novrapanel) instead, install it bare:
-no way in and no user, the management API over HTTPS for the panel, and the
-line to give the panel. The ways and the users are then added in the panel,
-and serve at once:
+`-advanced` asks at a terminal instead: the server's domain name, its
+certificate (its own, or one from Let's Encrypt for the name or the IP
+address), its ways in, the first user, and whether NovraPanel is to manage
+it; on a server installed before, whether to bring it up to date, set it up
+again, or remove it.
+
+With [NovraPanel](#novrapanel), you do not run this by hand: the panel's
+*Add server* gives a line to paste on the new machine, with `-join` and an
+address the panel made for it, used once:
 
 ```sh
 curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh |
-  sudo sh -s -- -bare -panel 8090
+  sudo sh -s -- -join 'https://203.0.113.5:7443/…/join/…'
 ```
 
-At a terminal, with no options, the installer asks first which of the two
-you want.
+The server is installed with the usual ways and no user, and hands itself
+to the panel, which reaches it and adds it; the panel then makes the users.
+Where the panel cannot reach the server (a provider's firewall in the way),
+the installer says which port to open, and prints the line to add it by hand.
+`-bare -panel 8090` still installs a server with no way in at all, for the
+panel to set up.
 
 Every way takes a port that nothing else on the machine has: where a
 website has 443, TLS answers on 8443 (or another that is free), and the
@@ -77,7 +84,7 @@ installer says which. A machine that already serves a website, or runs
 another proxy, is left as it was.
 
 `t.example.com` is the tunnel's zone: a name under your domain that is used
-for nothing else. Without `-zone` the server has the way in over TLS alone.
+for nothing else. The way in over DNS is made only with `-zone`.
 The installer fetches the newest release and compares it with the release's
 checksums, writes the configuration file (the server's key, a certificate
 of its own, the way in over TLS on port 443 and over DNS for the zone, the
@@ -412,7 +419,17 @@ lets it change users: keep the line to yourself, and open the port to the
 panel's machine alone if you can. Run `novra-server panel` again to see the
 line; `novra-server panel -off` puts the API back on the loopback with a new
 token. The installer does all of it with `-panel 8090`; with `-bare` too, for
-a server the panel sets up from nothing.
+a server the panel sets up from nothing; with `-join`, it also hands the
+line to the panel itself.
+
+The installer also sets up a watcher, so that the panel can bring the server
+up to date: the server (which runs as its own user) writes the version it is
+asked for into `update-request` beside its configuration
+(`POST /api/update`); a systemd path unit, `novra-server-update.path`, runs
+the installer for that version as root, and the result goes into
+`update-result.json` (`GET /api/update`). The panel that manages the users
+is noted in the configuration (`panel`); the command line says so before it
+changes a user.
 
 ## Running it by hand
 

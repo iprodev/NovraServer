@@ -256,6 +256,12 @@ func userCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	given := map[string]bool{}
 	flags.Visit(func(f *flag.Flag) { given[f.Name] = true })
 	name := flags.Arg(0)
+	// A panel manages the users here: said before a change, which goes on.
+	if sub == "add" || sub == "set" || sub == "del" {
+		if f, err := server.ReadFile(*config); err == nil && f.Panel != "" {
+			fmt.Fprintf(stderr, "Note: %s manages this server's users. Change them there: a change made here\nto one of its customers is set back as the panel brings the servers in line.\n", f.Panel)
+		}
+	}
 
 	u, err := usersFor(ctx, *config, stderr)
 	if err != nil {

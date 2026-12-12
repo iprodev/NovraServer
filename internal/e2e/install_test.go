@@ -104,6 +104,11 @@ func TestInstallerSaysWhatIsWrong(t *testing.T) {
 			{[]string{"-bare", "-user", "bob"}, "-bare makes a server with no user"},
 			{[]string{"-bare", "-purge"}, "-purge goes with -uninstall"},
 			{[]string{"-bare", "-panel", "99999"}, "-panel needs a TCP port"},
+			{[]string{"-join", "http://203.0.113.5/join/x"}, "-join takes the address the panel's Add server gives"},
+			{[]string{"-join", "https://203.0.113.5/x"}, "-join takes the address the panel's Add server gives"},
+			{[]string{"-join", "https://203.0.113.5/join/x;reboot"}, "has something that is not in such an address"},
+			{[]string{"-join", "https://203.0.113.5/join/x", "-bare"}, "-join sets the server up with its ways"},
+			{[]string{"-join", "https://203.0.113.5/join/x", "-user", "bob"}, "-join makes no user here"},
 			// Nothing that a shell or systemd would read as more than
 			// a word gets as far as the service's command line.
 			{[]string{"-zone", "t.example.com reboot"}, "the zone may hold only"},
@@ -131,7 +136,7 @@ func TestInstallerSaysWhatIsWrong(t *testing.T) {
 		}
 
 		out, err := exec.Command(shell[0], append(shell[1:], script, "-help")...).Output()
-		if err != nil || !strings.HasPrefix(string(out), "usage: install.sh [-zone ZONE] [-name NAME]") || !strings.Contains(string(out), "-uninstall") {
+		if err != nil || !strings.HasPrefix(string(out), "usage: install.sh [options]") || !strings.Contains(string(out), "-uninstall") {
 			t.Errorf("%s -help: %v\n%s", shell, err, out)
 		}
 	}
@@ -1005,9 +1010,117 @@ func TestInstaller(t *testing.T) {
 	}
 	connects(bob["link"].(string))
 
+	// Handed to a panel, asking nothing: the panel's Add server gave an
+	// address, which the installer sends the line to; the stand-in panel
+	// reaches the server through it, adds a user, and answers. The usual
+	// ways are there, and no user of the installer's own.
+	t.Log("— handed to a panel as it is installed")
+	if _, complaints, err := install("-uninstall", "-purge"); err != nil {
+		t.Fatalf("removing: %v %s", err, complaints)
+	}
+	var carol map[string]any
+	joinedAs := ""
+	panel := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var got struct{ Line, Name string }
+		if r.URL.Path != "/p/join/tok" || json.NewDecoder(r.Body).Decode(&got) != nil {
+			http.NotFound(w, r)
+			return
+		}
+		line, err := url.Parse(got.Line)
+		if err != nil || line.Scheme != "novra-api" {
+			http.Error(w, `{"error":"not a line"}`, http.StatusBadRequest)
+			return
+		}
+		pin = line.Query().Get("pin")
+		panelURL = line
+		req, _ := http.NewRequest(http.MethodPost, "https://127.0.0.1:"+line.Port()+"/api/users", strings.NewReader(`{"name":"carol"}`))
+		req.Header.Set("Authorization", "Bearer "+line.Query().Get("token"))
+		resp, err := panelClient.Do(req)
+		if err != nil {
+			w.WriteHeader(http.StatusBadGateway)
+			json.NewEncoder(w).Encode(map[string]string{"error": "the server's API does not answer: " + err.Error()})
+			return
+		}
+		json.NewDecoder(resp.Body).Decode(&carol)
+		resp.Body.Close()
+		joinedAs = got.Name
+		json.NewEncoder(w).Encode(map[string]string{"id": "s1", "name": got.Name})
+	}))
+	defer panel.Close()
+	spki := sha256.Sum256(panel.Certificate().RawSubjectPublicKeyInfo)
+	joinAt := panel.URL + "/p/join/tok#pin=" + hex.EncodeToString(spki[:])
+	out, complaints, err = install(append([]string{"-join", joinAt, "-binary", server}, narrowed...)...)
+	if err != nil {
+		t.Fatalf("installing for a panel: %v\n%s\n%s", err, out, complaints)
+	}
+	t.Logf("\n%s", out)
+	has("the installer, handed to a panel", out, "This server is in the panel now, as", "Add its customers in the panel", "It answers TLS", "It answers XHTTP", "It answers SSH", "It answers QUIC")
+	if strings.Contains(out, "this link") || joinedAs == "" || carol["link"] == nil {
+		t.Fatalf("handed to a panel: joined as %q, carol %v:\n%s", joinedAs, carol, out)
+	}
+	running()
+	if config := sh("cat " + installedConfig); strings.Contains(config, `"name": "user1"`) {
+		t.Errorf("a server for a panel has a user of the installer's own:\n%s", config)
+	}
+	connects(onlyWay(t, carol["link"].(string), "tls"))
+	if is := sh("systemctl is-active novra-server-update.path"); is != "active" {
+		t.Errorf("the watcher for updates is %s", is)
+	}
+
+	// The panel asks for an update; the watcher brings the server to the
+	// newest release, and says how it went.
+	asPanel = func(method, path string, body any, out any) int {
+		t.Helper()
+		var r io.Reader
+		if body != nil {
+			b, _ := json.Marshal(body)
+			r = bytes.NewReader(b)
+		}
+		req, _ := http.NewRequest(method, "https://127.0.0.1:"+panelURL.Port()+path, r)
+		req.Header.Set("Authorization", "Bearer "+panelURL.Query().Get("token"))
+		resp, err := panelClient.Do(req)
+		if err != nil {
+			t.Fatalf("%s %s, as the panel: %v", method, path, err)
+		}
+		defer resp.Body.Close()
+		data, _ := io.ReadAll(resp.Body)
+		if out != nil && resp.StatusCode < 300 {
+			json.Unmarshal(data, out)
+		}
+		return resp.StatusCode
+	}
+	if code := asPanel(http.MethodPost, "/api/update", map[string]string{"version": "latest"}, nil); code != http.StatusAccepted {
+		t.Fatalf("an update asked for: %d", code)
+	}
+	var result struct {
+		OK      bool   `json:"ok"`
+		Version string `json:"version"`
+	}
+	deadline := time.Now().Add(3 * time.Minute)
+	for {
+		raw, err := os.ReadFile(installedDir + "/update-result.json")
+		if err == nil && json.Unmarshal(raw, &result) == nil {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("no update result: %s", sh("journalctl --no-pager -n 40 -u novra-server-update"))
+		}
+		time.Sleep(2 * time.Second)
+	}
+	if !result.OK || !strings.HasPrefix(result.Version, "v") {
+		t.Errorf("the update: %+v\n%s", result, sh("journalctl --no-pager -n 40 -u novra-server-update"))
+	}
+	t.Logf("brought up to date by the panel: %+v", result)
+	running()
+
 	out, complaints, err = install("-uninstall", "-purge")
 	if err != nil {
 		t.Fatalf("removing all of it: %v\n%s\n%s", err, out, complaints)
+	}
+	for _, path := range []string{"/etc/systemd/system/novra-server-update.path", "/usr/local/lib/novra-server/update"} {
+		if _, err := os.Stat(path); err == nil {
+			t.Errorf("removed, %s is still there", path)
+		}
 	}
 	for _, path := range []string{installedProgram, installedUnit, installedDir, installedState} {
 		if _, err := os.Stat(path); err == nil {

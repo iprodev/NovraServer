@@ -110,6 +110,11 @@ const usage = `usage:
       prints the line to paste into the panel (novra-api://...), which holds
       the token: keep it to yourself. -off puts the API back on the loopback
       with a new token. Restart the server after a change
+  novra-server join ADDRESS [-config FILE] [-name NAME] [-address HOST] [-line LINE]
+      hand this server to a NovraPanel, by the address its Add server gave
+      (https://…/join/…, used once): the panel is sent what it needs to
+      manage the server, reaches it, and says whether it took it.
+      install.sh -join does this as it installs
   novra-server api [-config FILE] [-listen ADDR]
       where the management API listens; -listen moves it, as where something
       else has taken its port. Restart the server after a change
@@ -216,6 +221,10 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return userCmd(ctx, args, stdout, stderr)
 	case "panel":
 		return panelCmd(ctx, args, stdout, stderr)
+	case "join":
+		return joinCmd(ctx, args, stdout, stderr)
+	case "update-done":
+		return updateDoneCmd(args)
 	case "api":
 		return apiCmd(args, stdout, stderr)
 	case "cert":

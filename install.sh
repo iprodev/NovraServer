@@ -7,9 +7,11 @@
 #
 #   curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh | sudo sh
 #
-# At a terminal it asks what it needs: the server's name, its certificate,
-# its ways in. Every way takes a port nothing else on the machine has, so a
-# website or another server already here is left alone.
+# It asks nothing: the ways in are tls, xhttp, ssh and quic, each on a port
+# nothing else on the machine has (a website or another server already here
+# is left alone), with a first user whose link it prints. -advanced asks
+# instead. -join hands the server to a NovraPanel, by the line the panel's
+# Add server gives.
 #
 # Run again, it brings the program to the newest release and keeps the key,
 # the configuration and the users. `sh install.sh -help` says the rest.
@@ -31,21 +33,32 @@ STATE=/var/lib/novra-server
 UNIT=/etc/systemd/system/novra-server.service
 SERVICE=novra-server
 RUNAS=novra-server
+UPDATER=/usr/local/lib/novra-server/update
+UPDATER_PATH=/etc/systemd/system/novra-server-update.path
+UPDATER_SERVICE=/etc/systemd/system/novra-server-update.service
 
 usage() {
 	cat << EOF
-usage: install.sh [-zone ZONE] [-name NAME] [options] [-- options for init]
+usage: install.sh [options]
+       install.sh -join ADDRESS
        install.sh -bare [-panel PORT] [-name NAME]
        install.sh -uninstall [-purge]
 
 Installs novra-server as a systemd service, or brings an installed one to
-the newest release. The first time it writes the configuration file,
-$CONFIG, with a way in over TLS (on port 443, or another that
-is free), the other ways asked for, and a first user, and prints that
-user's link. At a terminal, with none of the options that shape the
-configuration, it asks for them. Run again, it keeps the key, the
-configuration and the users. Afterwards: novra-server, alone, opens a menu
-for users, ways in, routing, certificates and the panel.
+the newest release. It asks nothing. The first time it writes the
+configuration file, $CONFIG, with ways in over TLS, XHTTP, SSH
+and QUIC (each on its usual port, or another that is free), or the ways the
+options below name, and a first user, and prints that user's link. Run
+again, it keeps the key, the configuration and the users. Afterwards:
+novra-server, alone, opens a menu for users, ways in, routing, certificates
+and the panel.
+
+  -join ADDRESS     hand the server to a NovraPanel: ADDRESS is what the
+                    panel's Add server gives (https://…/join/…). The panel
+                    then manages its users; no user is made here
+  -advanced         ask for the server's name, certificate and ways in,
+                    at a terminal; on a server installed before, whether to
+                    bring it up to date, set it up again or remove it
 
   -zone ZONE        a way in over DNS, for the zone ZONE (t.example.com)
   -name NAME        the server's own name (example.com), asked for over TLS;
@@ -140,8 +153,8 @@ fetch() {
 }
 
 uninstall() {
-	systemctl disable --now "$SERVICE" > /dev/null 2>&1 || true
-	rm -f "$UNIT" "$BIN" "$BIN.new"
+	systemctl disable --now "$SERVICE" "$SERVICE-update.path" > /dev/null 2>&1 || true
+	rm -f "$UNIT" "$BIN" "$BIN.new" "$UPDATER" "$UPDATER_PATH" "$UPDATER_SERVICE" "$DIR/updater" "$DIR/update-request"
 	systemctl daemon-reload
 	systemctl reset-failed "$SERVICE" > /dev/null 2>&1 || true
 	if [ -z "$1" ]; then
@@ -221,6 +234,78 @@ ask() {
 	[ -n "$answer" ] || answer=$2
 }
 
+# updater sets up what lets a panel bring the server up to date: the
+# server, which runs as its own user, writes the version it is asked for
+# into $DIR/update-request; a path unit sees it and has root run this
+# installer for that version, and the server writes how it went beside its
+# configuration, for the panel to read.
+updater() {
+	install -d -m 0755 "${UPDATER%/*}"
+	cat > "$UPDATER.new" << 'EOF'
+#!/bin/sh
+# Brings novra-server to the version its panel asked for, as root: written
+# by its installer, run by novra-server-update.service.
+set -u
+DIR=/etc/novra-server
+request=$DIR/update-request
+[ -e "$request" ] || exit 0
+wanted=$(head -n 1 "$request" | tr -d ' \r\n')
+rm -f "$request"
+case "$wanted" in
+latest) url=https://github.com/iprodev/NovraServer/releases/latest/download/install.sh ;;
+v[0-9]*.[0-9]*.[0-9]*)
+	case "$wanted" in *[!v0-9.]*) exit 0 ;; esac
+	url=https://github.com/iprodev/NovraServer/releases/download/$wanted/install.sh
+	;;
+*) exit 0 ;;
+esac
+work=$(mktemp -d)
+trap 'rm -rf "$work"' EXIT
+ok=
+if { curl -fsSL "$url" -o "$work/install.sh" || wget -qO "$work/install.sh" "$url"; } > "$work/log" 2>&1; then
+	if [ "$wanted" = latest ]; then
+		sh "$work/install.sh" -yes > "$work/log" 2>&1 && ok=-ok
+	else
+		sh "$work/install.sh" -yes -version "$wanted" > "$work/log" 2>&1 && ok=-ok
+	fi
+else
+	echo "the installer could not be fetched from $url" >> "$work/log"
+fi
+now=$(/usr/local/bin/novra-server version 2> /dev/null | cut -d' ' -f2)
+# shellcheck disable=SC2086 # $ok is an option, or nothing
+/usr/local/bin/novra-server update-done -config "$DIR/config.json" $ok -version "${now:-}" -log "$work/log" 2> /dev/null || {
+	# A release older than this can say only whether it went.
+	if [ -n "$ok" ]; then went=true; else went=false; fi
+	printf '{"at": "%s", "ok": %s, "version": "%s"}\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$went" "${now:-}" > "$DIR/update-result.json"
+}
+EOF
+	chmod 0755 "$UPDATER.new"
+	mv -f "$UPDATER.new" "$UPDATER"
+	cat > "$UPDATER_PATH" << EOF
+[Unit]
+Description=Bring novra-server up to date when its panel asks
+
+[Path]
+PathExists=$DIR/update-request
+
+[Install]
+WantedBy=multi-user.target
+EOF
+	cat > "$UPDATER_SERVICE" << EOF
+[Unit]
+Description=Bring novra-server up to date
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+ExecStart=$UPDATER
+TimeoutStartSec=15min
+EOF
+	: > "$DIR/updater"
+	chmod 0644 "$DIR/updater"
+}
+
 main() {
 	# taken holds the ports chosen so far, " t/443 u/443 ", so that two
 	# ways are not given the same one.
@@ -253,10 +338,12 @@ main() {
 	purging=
 	bare=
 	userset=
+	advanced=
+	join=
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
-		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver | -reality | -cdn | -quic-ports | -panel | -webroot | -email)
+		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver | -reality | -cdn | -quic-ports | -panel | -webroot | -email | -join)
 			[ $# -ge 2 ] || fail "$1 needs a value"
 			case "$1" in
 			-zone) zone=$2 ;;
@@ -275,6 +362,7 @@ main() {
 			-panel) panel=$2 ;;
 			-webroot) webroot=$2 ;;
 			-email) email=$2 ;;
+			-join) join=$2 ;;
 			-quic-ports)
 				quic=yes
 				quicports=$2
@@ -308,6 +396,10 @@ main() {
 			;;
 		-yes)
 			yes=yes
+			shift
+			;;
+		-advanced)
+			advanced=yes
 			shift
 			;;
 		-bare)
@@ -353,7 +445,7 @@ main() {
 	# of what to do: whether to bring it up to date, set it up again from the
 	# start, or remove it.
 	again=
-	if [ -z "$removing$yes" ] && [ -e "$CONFIG" ] && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
+	if [ -n "$advanced" ] && [ -z "$removing$yes" ] && [ -e "$CONFIG" ] && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
 		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary$bare" ] && [ -n "$tls" ] &&
 		(: < /dev/tty) 2> /dev/null; then
 		installed=$("$BIN" version 2> /dev/null) || installed="a program that does not run here"
@@ -378,7 +470,7 @@ main() {
 	# At a terminal, the first time, with nothing said of the server, or set
 	# up again: what it needs is asked.
 	lename=
-	if [ -z "$removing$yes" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
+	if [ -n "$advanced" ] && [ -z "$removing$yes$join" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
 		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary$bare" ] && [ -n "$tls" ] &&
 		(: < /dev/tty) 2> /dev/null; then
 		address=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
@@ -394,7 +486,7 @@ main() {
 		esac
 		say
 	fi
-	if [ -n "$bare" ] && [ -z "$removing$yes$panel" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
+	if [ -n "$advanced" ] && [ -n "$bare" ] && [ -z "$removing$yes$panel" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
 		(: < /dev/tty) 2> /dev/null; then
 		address=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
 		if [ -z "$name" ]; then
@@ -404,7 +496,7 @@ main() {
 		ask "The port of the API, for the panel" 8090
 		panel=$answer
 		say
-	elif [ -z "$removing$yes" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
+	elif [ -n "$advanced" ] && [ -z "$removing$yes$join" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
 		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary$bare" ] && [ -n "$tls" ] &&
 		(: < /dev/tty) 2> /dev/null; then
 		ask "The server's domain name, if one points to this machine (none: its address${address:+, $address})" ""
@@ -484,6 +576,23 @@ main() {
 		'' | *:*) ;;
 		*) reality=$reality:443 ;;
 	esac
+	if [ -n "$join" ]; then
+		case "$join" in
+		https://*/join/*) ;;
+		*) fail "-join takes the address the panel's Add server gives, which starts with https:// and has /join/ in it" ;;
+		esac
+		case "$join" in
+		*[!A-Za-z0-9_.,:/?=\&%#-]*) fail "the address given to -join has something that is not in such an address" ;;
+		esac
+		[ -z "$bare$removing" ] || fail "-join sets the server up with its ways for the panel: not with -bare or -uninstall"
+		[ -z "$userset" ] || fail "-join makes no user here: the panel makes them"
+		first=
+		[ -n "$panel" ] || panel=8090
+	fi
+	# Nothing said of the ways in, the first time: the usual ones.
+	if [ -z "$advanced$bare$removing" ] && [ ! -e "$CONFIG" ] && [ -n "$tls" ] && [ -z "$zone$reality$cdn$quic$xhttp$ssh" ]; then
+		xhttp=yes ssh=yes quic=yes
+	fi
 	[ -n "$removing" ] || [ -z "$purging" ] || fail "-purge goes with -uninstall"
 	if [ -n "$bare" ] && [ -z "$removing" ]; then
 		if [ -n "$zone$reality$cdn$quic$xhttp$ssh$acme$le$listen$tlslisten$resolvers" ]; then
@@ -764,7 +873,7 @@ main() {
 			fail "the configuration could not be written (what novra-server said is above)"
 		}
 		made=yes
-	elif [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra$reality$cdn$quic$xhttp$ssh$bare" ] || [ -z "$tls" ] || [ "$first" != user1 ]; then
+	elif [ -z "$join" ] && { [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra$reality$cdn$quic$xhttp$ssh$bare" ] || [ -z "$tls" ] || [ "$first" != user1 ]; }; then
 		say "The configuration $CONFIG is kept; what shapes it is used the first time only."
 		[ -z "$bare" ] || say "To start from nothing, for the panel: install.sh -uninstall -purge, and then this again."
 	fi
@@ -845,7 +954,10 @@ SystemCallArchitectures=native
 [Install]
 WantedBy=multi-user.target
 EOF
+	updater
 	systemctl daemon-reload
+	systemctl enable --now "$SERVICE-update.path" > /dev/null 2>&1 ||
+		say "The watcher that lets a panel bring this server up to date could not be started."
 	systemctl enable "$SERVICE" > /dev/null 2>&1 || fail "the service could not be made to start with the machine"
 	# What an earlier one did, restarts counted against it, is forgotten.
 	systemctl reset-failed "$SERVICE" > /dev/null 2>&1 || true
@@ -879,6 +991,15 @@ EOF
 		say "Some ways in cannot listen; the others are served, and these are tried again"
 		say "every 30 s. Give them another port (novra-server ways port N PORT), or free theirs:"
 		grep 'cannot listen:' "$work/check" | sed 's/^/  /'
+	fi
+
+	# Handed to the panel, which reaches the server before it answers.
+	joined=
+	if [ -n "$join" ]; then
+		say "Handing this server to the panel..."
+		if "$BIN" join "$join" -config "$CONFIG" -line "$(cat "$work/panel")" > "$work/join" 2> "$work/join-errors"; then
+			joined=yes
+		fi
 	fi
 
 	# What the configuration says, as it now is.
@@ -1002,7 +1123,7 @@ EOF
 		say
 		step=$((step + 1))
 	fi
-	if [ -n "$bare" ]; then
+	if [ -n "$bare$join" ]; then
 		:
 	elif [ -n "$made" ]; then
 		say "$step. Give $first this link. They paste it into the app, or scan the"
@@ -1023,8 +1144,20 @@ EOF
 		say "   A user's link, and its code:  novra-server user show NAME -qr"
 		say
 	fi
-	[ -n "$bare" ] || step=$((step + 1))
-	if [ -n "$panel" ]; then
+	[ -n "$bare$join" ] || step=$((step + 1))
+	if [ -n "$joined" ]; then
+		say "$step. $(cat "$work/join")"
+		say "   Add its customers in the panel; their links and pages come from there."
+		say
+	elif [ -n "$join" ]; then
+		say "$step. The panel did not take this server:"
+		sed 's/^novra-server: /   /' "$work/join-errors"
+		say "   When that is put right, add it in the panel by hand (Add server, then"
+		say "   \"by its line\") with this line, which holds the key to its users:"
+		say
+		sed 's/^/     /' "$work/panel"
+		say
+	elif [ -n "$panel" ]; then
 		say "$step. In NovraPanel, add this server with this line. It holds the key to"
 		say "   the server's users: keep it to yourself."
 		say
