@@ -1,25 +1,37 @@
 #!/bin/sh
 # SPDX-License-Identifier: AGPL-3.0-or-later
 #
-# Installs novra-server as a service on a Linux machine that runs systemd,
-# with its configuration file and a first user, and says what is left to
-# do: the ports to open, the DNS records, and the first user's link.
+# Installs novra-server as a service on a Linux machine, under systemd or
+# OpenRC (Alpine), with its configuration file and a first user, and says
+# what is left to do: the ports to open, the DNS records, and the first
+# user's link. As root:
+#
+#   bash <(curl -Ls https://raw.githubusercontent.com/iprodev/NovraServer/main/install.sh)
+#
+# At a terminal it asks a few questions, each with an answer in brackets
+# that Enter takes: whether the server is set up here or for NovraPanel
+# alone, this machine's address, its domain name, the certificate, the ways
+# in, the first user, and NovraPanel. Piped into a shell, or with -yes, it
+# asks nothing and takes those answers:
 #
 #   curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh | sudo sh
 #
-# It asks nothing: the ways in are tls, xhttp, ssh and quic, each on a port
-# nothing else on the machine has (a website or another server already here
-# is left alone), with a first user whose link it prints. -advanced asks
-# instead. -join hands the server to a NovraPanel, by the line the panel's
-# Add server gives.
+# The ways in are then tls, xhttp, ssh and quic, each on a port nothing
+# else on the machine has (a website or another server already here is left
+# alone), with a first user whose link it prints. -join hands the server to
+# a NovraPanel, by the line the panel's Add server gives. What it needs and
+# the machine lacks (curl, iproute2, ...) it installs with the machine's own
+# package manager. A release other than the latest: its version after the
+# command (v0.30.0). Afterwards, novra-server alone opens a menu, and
+# novra-server start, stop, log, update, ... do the rest.
 #
 # Run again, it brings the program to the newest release and keeps the key,
 # the configuration and the users. `sh install.sh -help` says the rest.
 #
 # It changes nothing but its own: the program in /usr/local/bin, its files
 # in /etc/novra-server and /var/lib/novra-server, a system user to run as,
-# and one systemd unit. It opens no port in any firewall and touches no
-# other service's settings.
+# and its service. It opens no port in any firewall and touches no other
+# service's settings.
 set -euf
 LC_ALL=C
 export LC_ALL
@@ -31,27 +43,37 @@ KEY=$DIR/server.key
 CONFIG=$DIR/config.json
 STATE=/var/lib/novra-server
 UNIT=/etc/systemd/system/novra-server.service
+RC=/etc/init.d/novra-server
+LOG=/var/log/novra-server.log
 SERVICE=novra-server
 RUNAS=novra-server
 UPDATER=/usr/local/lib/novra-server/update
+WATCHER=/usr/local/lib/novra-server/update-watch
 UPDATER_PATH=/etc/systemd/system/novra-server-update.path
 UPDATER_SERVICE=/etc/systemd/system/novra-server-update.service
+UPDATER_RC=/etc/init.d/novra-server-update
+RAW=https://raw.githubusercontent.com/iprodev/NovraServer/main/install.sh
 
 usage() {
 	cat << EOF
-usage: install.sh [options]
+usage: install.sh [vX.Y.Z] [options]
        install.sh -join ADDRESS
        install.sh -bare [-panel PORT] [-name NAME]
        install.sh -uninstall [-purge]
 
-Installs novra-server as a systemd service, or brings an installed one to
-the newest release. It asks nothing. The first time it writes the
-configuration file, $CONFIG, with ways in over TLS, XHTTP, SSH
-and QUIC (each on its usual port, or another that is free), or the ways the
-options below name, and a first user, and prints that user's link. Run
-again, it keeps the key, the configuration and the users. Afterwards:
-novra-server, alone, opens a menu for users, ways in, routing, certificates
-and the panel.
+Installs novra-server as a service (systemd, or OpenRC on Alpine), or
+brings an installed one to the newest release (or to vX.Y.Z). The first
+time it writes the configuration file, $CONFIG, with ways
+in over TLS, XHTTP, SSH and QUIC (each on its usual port, or another that
+is free), or the ways the options below name, and a first user, and prints
+that user's link. At a terminal, with none of the options that shape it,
+it asks first, with an answer that Enter takes; at a terminal on a server
+installed before, whether to bring it up to date, set it up again or
+remove it. Run again, it keeps the key, the configuration and the users.
+Afterwards: novra-server, alone, opens a menu for users, ways in, routing,
+certificates, the panel and the service. As root:
+
+  bash <(curl -Ls $RAW)
 
   -join ADDRESS     hand the server to a NovraPanel: ADDRESS is what the
                     panel's Add server gives (https://…/join/…). The panel
@@ -60,9 +82,7 @@ and the panel.
                     runs this): no user is made here, the management API
                     stays on the loopback, and the panel is given the
                     server at once
-  -advanced         ask for the server's name, certificate and ways in,
-                    at a terminal; on a server installed before, whether to
-                    bring it up to date, set it up again or remove it
+  -advanced         ask, where stdin is not a terminal
 
   -zone ZONE        a way in over DNS, for the zone ZONE (t.example.com)
   -name NAME        the server's own name (example.com), asked for over TLS;
@@ -77,6 +97,9 @@ and the panel.
                     installed before
   -webroot DIR      with -le, where port 80 has a website: its directory
   -email ADDRESS    with -le, where Let's Encrypt may write
+  -cert-file FILE   your own certificate for the ways over TLS (PEM, with
+                    its chain), copied beside the configuration
+  -cert-key FILE    with -cert-file, its key
   -acme             a certificate from Let's Encrypt that the TLS way gets
                     for itself on port 443, for -name
   -user NAME        the first user (user1 if not given)
@@ -122,6 +145,9 @@ and the panel.
 What shapes the configuration is used the first time only; after that,
 change users with \`novra-server user\` and the rest in $CONFIG.
 
+NOVRA_ADDRESS, if set, is this machine's address as the world reaches it
+(found by itself if not).
+
   -uninstall        remove the service and the program; the key, the
                     configuration and what users used stay
   -purge            with -uninstall: remove those and the user as well
@@ -135,6 +161,199 @@ say() { printf '%s\n' "$*"; }
 fail() {
 	printf 'install: %s\n' "$*" >&2
 	exit 1
+}
+
+warn() { printf '%s%s%s\n' "${yellow:-}" "$*" "${off:-}"; }
+
+# paint sets the colours, where what is said goes to a terminal.
+paint() {
+	green='' yellow='' blue='' bold='' off=''
+	if [ -t 1 ] && [ -z "${NO_COLOR:-}" ] && [ "${TERM:-dumb}" != dumb ]; then
+		esc=$(printf '\033')
+		green="${esc}[32m" yellow="${esc}[33m" blue="${esc}[36m" bold="${esc}[1m" off="${esc}[0m"
+	fi
+}
+
+# private says whether an IPv4 address is of a private network, which the
+# world does not reach.
+private() {
+	case "$1" in
+	10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 127.* | 169.254.* | \
+		100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) return 0 ;;
+	esac
+	return 1
+}
+
+# ipaddr says whether $1 is an IPv4 address.
+ipaddr() {
+	case "$1" in
+	'' | *[!0-9.]* | .* | *. | *..*) return 1 ;;
+	esac
+	(
+		IFS=.
+		# shellcheck disable=SC2086 # split at the dots, on purpose
+		set -- $1
+		[ $# = 4 ] || exit 1
+		for octet in "$@"; do
+			[ "${#octet}" -le 3 ] && [ "$octet" -le 255 ] || exit 1
+		done
+	)
+}
+
+# find_address sets $address to where the world reaches this machine:
+# NOVRA_ADDRESS if it is set; else the machine's own address on its way
+# out, unless that is a private one (a cloud's network, behind its NAT);
+# then what a service outside sees; else the machine's own after all.
+find_address() {
+	own=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+	address=${NOVRA_ADDRESS:-}
+	if [ -n "$address" ]; then
+		plain NOVRA_ADDRESS "$address"
+		return
+	fi
+	if [ -n "$own" ] && ! private "$own"; then
+		address=$own
+		return
+	fi
+	for url in https://api4.ipify.org https://ipv4.icanhazip.com https://v4.ident.me https://ipv4.myexternalip.com/raw; do
+		seen=$( (curl -4 -fsS --max-time 4 "$url" || wget -qO- -T 4 "$url") 2> /dev/null | tr -d ' \r\n') || seen=
+		if ipaddr "$seen"; then
+			address=$seen
+			return
+		fi
+	done
+	address=$own
+}
+
+# machine looks at the machine once: Linux, root, and its service manager,
+# which it sets $init to.
+machine() {
+	[ -z "${init:-}" ] || return 0
+	[ "$(uname -s)" = Linux ] || fail "this installs on Linux; elsewhere, take the program from $REPO/releases and run it yourself"
+	[ "$(id -u)" = 0 ] || fail "run it as root: sudo -i, and then the same command again"
+	if command -v systemctl > /dev/null 2>&1 && [ -d /run/systemd/system ]; then
+		init=systemd
+	elif command -v openrc-run > /dev/null 2>&1 && command -v rc-service > /dev/null 2>&1; then
+		init=openrc
+	else
+		fail "this machine runs neither systemd nor OpenRC; take the program from $REPO/releases and start it the way this system starts its services"
+	fi
+}
+
+# ready makes the place to work in, once, and installs what is needed and
+# not here.
+ready() {
+	[ -z "${work:-}" ] || return 0
+	work=$(mktemp -d)
+	trap 'rm -rf "$work" "$BIN.new"' EXIT
+	prerequisites
+}
+
+# prerequisites installs what this installer and the program need and the
+# machine lacks, with the machine's own package manager: ss and ip, curl,
+# the authorities' certificates, useradd.
+prerequisites() {
+	wanted=
+	if ! command -v ss > /dev/null 2>&1 || ! command -v ip > /dev/null 2>&1; then wanted="$wanted iproute"; fi
+	if ! command -v curl > /dev/null 2>&1 && ! command -v wget > /dev/null 2>&1; then wanted="$wanted curl"; fi
+	cas=
+	for f in /etc/ssl/certs/ca-certificates.crt /etc/pki/tls/certs/ca-bundle.crt /etc/ssl/ca-bundle.pem /etc/ssl/cert.pem; do
+		[ ! -s "$f" ] || cas=yes
+	done
+	[ -n "$cas" ] || wanted="$wanted cas"
+	command -v useradd > /dev/null 2>&1 || wanted="$wanted useradd"
+	[ -n "$wanted" ] || return 0
+	if command -v apt-get > /dev/null 2>&1; then
+		pm=apt
+	elif command -v dnf > /dev/null 2>&1; then
+		pm=dnf
+	elif command -v yum > /dev/null 2>&1; then
+		pm=yum
+	elif command -v pacman > /dev/null 2>&1; then
+		pm=pacman
+	elif command -v zypper > /dev/null 2>&1; then
+		pm=zypper
+	elif command -v apk > /dev/null 2>&1; then
+		pm=apk
+	else
+		fail "this machine lacks$wanted, and no package manager known here (apt, dnf, yum, pacman, zypper, apk) can install it"
+	fi
+	packages=
+	for want in $wanted; do
+		case "$pm:$want" in
+		dnf:iproute | yum:iproute) packages="$packages iproute" ;;
+		*:iproute) packages="$packages iproute2" ;;
+		*:curl) packages="$packages curl" ;;
+		*:cas) packages="$packages ca-certificates" ;;
+		apt:useradd) packages="$packages passwd" ;;
+		dnf:useradd | yum:useradd) packages="$packages shadow-utils" ;;
+		*:useradd) packages="$packages shadow" ;;
+		esac
+	done
+	say "Installing what is needed and not here:$packages"
+	# shellcheck disable=SC2086 # the packages are several arguments
+	case "$pm" in
+	apt) { DEBIAN_FRONTEND=noninteractive apt-get update -q && DEBIAN_FRONTEND=noninteractive apt-get install -y -q $packages; } > "$work/packages" 2>&1 ;;
+	dnf) dnf install -y -q $packages > "$work/packages" 2>&1 ;;
+	yum) yum install -y -q $packages > "$work/packages" 2>&1 ;;
+	pacman) pacman -Sy --noconfirm --needed $packages > "$work/packages" 2>&1 ;;
+	zypper) zypper --non-interactive -q install $packages > "$work/packages" 2>&1 ;;
+	apk) apk add --no-cache -q $packages > "$work/packages" 2>&1 ;;
+	esac || {
+		tail -n 5 "$work/packages" >&2
+		fail "these could not be installed:$packages; install them, and run this again"
+	}
+}
+
+# The service, under systemd or OpenRC.
+svc_running() {
+	if [ "$init" = systemd ]; then
+		systemctl is-active --quiet "$SERVICE" 2> /dev/null
+	else
+		rc-service "$SERVICE" status > /dev/null 2>&1
+	fi
+}
+
+svc_restart() {
+	if [ "$init" = systemd ]; then
+		systemctl reset-failed "$SERVICE" > /dev/null 2>&1 || true
+		systemctl restart "$SERVICE" || true
+	else
+		rc-service "$SERVICE" restart > /dev/null 2>&1 || true
+	fi
+}
+
+# svc_steady says whether the service runs, a moment after it was started,
+# and was not started again in the while.
+svc_steady() {
+	if [ "$init" = systemd ]; then
+		sleep 3
+		restarts=$(systemctl show -p NRestarts "$SERVICE" 2> /dev/null | sed 's/.*=//')
+		systemctl is-active --quiet "$SERVICE" && [ "${restarts:-0}" = 0 ]
+	else
+		sleep 1
+		pid_one=$(pgrep -f "^$BIN run" | head -n 1) || pid_one=
+		sleep 2
+		pid_two=$(pgrep -f "^$BIN run" | head -n 1) || pid_two=
+		[ -n "$pid_one" ] && [ "$pid_one" = "$pid_two" ] && rc-service "$SERVICE" status > /dev/null 2>&1
+	fi
+}
+
+svc_log() {
+	if [ "$init" = systemd ]; then
+		journalctl -u "$SERVICE" -n 20 --no-pager >&2 || true
+	else
+		tail -n 20 "$LOG" >&2 2> /dev/null || true
+	fi
+}
+
+svc_off() {
+	if [ "$init" = systemd ]; then
+		systemctl disable --now "$SERVICE" > /dev/null 2>&1 || true
+	else
+		rc-service "$SERVICE" stop > /dev/null 2>&1 || true
+		rc-update del "$SERVICE" default > /dev/null 2>&1 || true
+	fi
 }
 
 # What goes onto a command line is kept to what can be read as nothing but
@@ -157,15 +376,24 @@ fetch() {
 }
 
 uninstall() {
-	systemctl disable --now "$SERVICE" "$SERVICE-update.path" > /dev/null 2>&1 || true
-	rm -f "$UNIT" "$BIN" "$BIN.new" "$UPDATER" "$UPDATER_PATH" "$UPDATER_SERVICE" "$DIR/updater" "$DIR/update-request"
-	systemctl daemon-reload
-	systemctl reset-failed "$SERVICE" > /dev/null 2>&1 || true
+	if [ "$init" = systemd ]; then
+		systemctl disable --now "$SERVICE" "$SERVICE-update.path" > /dev/null 2>&1 || true
+	else
+		for s in "$SERVICE" "$SERVICE-update"; do
+			rc-service "$s" stop > /dev/null 2>&1 || true
+			rc-update del "$s" default > /dev/null 2>&1 || true
+		done
+	fi
+	rm -f "$UNIT" "$RC" "$BIN" "$BIN.new" "$UPDATER" "$WATCHER" "$UPDATER_PATH" "$UPDATER_SERVICE" "$UPDATER_RC" "$DIR/updater" "$DIR/update-request"
+	if [ "$init" = systemd ]; then
+		systemctl daemon-reload
+		systemctl reset-failed "$SERVICE" > /dev/null 2>&1 || true
+	fi
 	if [ -z "$1" ]; then
 		say "novra-server is removed. Its key, its configuration and what its users used are still in $DIR and $STATE; -uninstall -purge removes those too."
 		return
 	fi
-	rm -rf "$DIR" "$STATE"
+	rm -rf "$DIR" "$STATE" "$LOG"
 	# The user is removed if it is the one made here.
 	if [ "$(getent passwd "$RUNAS" | cut -d: -f6)" = /nonexistent ]; then
 		userdel "$RUNAS" > /dev/null 2>&1 || true
@@ -229,13 +457,25 @@ taken_note() {
 # ask QUESTION DEFAULT reads an answer from the terminal into $answer.
 ask() {
 	if [ -n "$2" ]; then
-		printf '%s [%s]: ' "$1" "$2" > /dev/tty
+		printf '%s%s%s [%s]: ' "$bold" "$1" "$off" "$2" > /dev/tty
 	else
-		printf '%s: ' "$1" > /dev/tty
+		printf '%s%s%s: ' "$bold" "$1" "$off" > /dev/tty
 	fi
 	answer=
 	IFS= read -r answer < /dev/tty || answer=
 	[ -n "$answer" ] || answer=$2
+}
+
+# agree QUESTION DEFAULT asks for yes or no; it is true for yes.
+agree() {
+	while :; do
+		ask "$1 (y/n)" "$2"
+		case "$answer" in
+		y | Y | yes | Yes | YES) return 0 ;;
+		n | N | no | No | NO) return 1 ;;
+		esac
+		say "y or n, please."
+	done
 }
 
 # updater sets up what lets a panel bring the server up to date: the
@@ -268,9 +508,9 @@ trap 'rm -rf "$work"' EXIT
 ok=
 if { curl -fsSL "$url" -o "$work/install.sh" || wget -qO "$work/install.sh" "$url"; } > "$work/log" 2>&1; then
 	if [ "$wanted" = latest ]; then
-		sh "$work/install.sh" -yes > "$work/log" 2>&1 && ok=-ok
+		sh "$work/install.sh" -yes < /dev/null > "$work/log" 2>&1 && ok=-ok
 	else
-		sh "$work/install.sh" -yes -version "$wanted" > "$work/log" 2>&1 && ok=-ok
+		sh "$work/install.sh" -yes -version "$wanted" < /dev/null > "$work/log" 2>&1 && ok=-ok
 	fi
 else
 	echo "the installer could not be fetched from $url" >> "$work/log"
@@ -285,7 +525,8 @@ now=$(/usr/local/bin/novra-server version 2> /dev/null | cut -d' ' -f2)
 EOF
 	chmod 0755 "$UPDATER.new"
 	mv -f "$UPDATER.new" "$UPDATER"
-	cat > "$UPDATER_PATH" << EOF
+	if [ "$init" = systemd ]; then
+		cat > "$UPDATER_PATH" << EOF
 [Unit]
 Description=Bring novra-server up to date when its panel asks
 
@@ -295,7 +536,7 @@ PathExists=$DIR/update-request
 [Install]
 WantedBy=multi-user.target
 EOF
-	cat > "$UPDATER_SERVICE" << EOF
+		cat > "$UPDATER_SERVICE" << EOF
 [Unit]
 Description=Bring novra-server up to date
 After=network-online.target
@@ -306,11 +547,39 @@ Type=oneshot
 ExecStart=$UPDATER
 TimeoutStartSec=15min
 EOF
+	else
+		cat > "$WATCHER.new" << EOF
+#!/bin/sh
+# Waits for novra-server's panel to ask for an update: written by its
+# installer, run by the service novra-server-update.
+while :; do
+	[ ! -e $DIR/update-request ] || $UPDATER
+	sleep 5
+done
+EOF
+		chmod 0755 "$WATCHER.new"
+		mv -f "$WATCHER.new" "$WATCHER"
+		cat > "$UPDATER_RC" << EOF
+#!/sbin/openrc-run
+# Brings novra-server up to date when its panel asks: written by its
+# installer.
+name="novra-server-update"
+description="Bring novra-server up to date when its panel asks"
+command="$WATCHER"
+supervisor="supervise-daemon"
+
+depend() {
+	need net
+}
+EOF
+		chmod 0755 "$UPDATER_RC"
+	fi
 	: > "$DIR/updater"
 	chmod 0644 "$DIR/updater"
 }
 
 main() {
+	paint
 	# taken holds the ports chosen so far, " t/443 u/443 ", so that two
 	# ways are not given the same one.
 	taken=" "
@@ -345,10 +614,12 @@ main() {
 	advanced=
 	join=
 	here=
+	ownfile=
+	ownkey=
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
-		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver | -reality | -cdn | -quic-ports | -panel | -webroot | -email | -join)
+		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver | -reality | -cdn | -quic-ports | -panel | -webroot | -email | -join | -cert-file | -cert-key)
 			[ $# -ge 2 ] || fail "$1 needs a value"
 			case "$1" in
 			-zone) zone=$2 ;;
@@ -368,6 +639,8 @@ main() {
 			-webroot) webroot=$2 ;;
 			-email) email=$2 ;;
 			-join) join=$2 ;;
+			-cert-file) ownfile=$2 ;;
+			-cert-key) ownkey=$2 ;;
 			-quic-ports)
 				quic=yes
 				quicports=$2
@@ -378,6 +651,10 @@ main() {
 				;;
 			esac
 			shift 2
+			;;
+		v[0-9]*)
+			version=$1
+			shift
 			;;
 		-no-tls)
 			tls=
@@ -450,16 +727,22 @@ main() {
 		*) fail "there is no option $1 (-help lists them)" ;;
 		esac
 	done
-	# At a terminal, where a server is installed already, with nothing said
-	# of what to do: whether to bring it up to date, set it up again from the
-	# start, or remove it.
-	again=
-	if [ -n "$advanced" ] && [ -z "$removing$yes" ] && [ -e "$CONFIG" ] && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
-		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary$bare" ] && [ -n "$tls" ] &&
+	# At a terminal (or with -advanced), as root, with nothing said that
+	# shapes the server: questions, each with an answer that Enter takes.
+	asking=
+	if [ -z "$removing$yes" ] && { [ -t 0 ] || [ -n "$advanced" ]; } && [ "$(id -u)" = 0 ] && [ "$(uname -s)" = Linux ] &&
+		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$bare$join$here$ownfile$ownkey" ] && [ -n "$tls" ] &&
 		(: < /dev/tty) 2> /dev/null; then
+		asking=yes
+	fi
+	# Where a server is installed already: whether to bring it up to date,
+	# set it up again from the start, or remove it.
+	again=
+	if [ -n "$asking" ] && [ -e "$CONFIG" ]; then
+		machine
 		installed=$("$BIN" version 2> /dev/null) || installed="a program that does not run here"
 		state=stopped
-		if systemctl is-active --quiet "$SERVICE" 2> /dev/null; then state=running; fi
+		if svc_running; then state=running; fi
 		say "novra-server is installed here: $installed, $state."
 		say "  1. bring it up to date: the newest release, its configuration, users and links as they are"
 		say "  2. set it up again from the start, with the questions of a first install;"
@@ -476,84 +759,127 @@ main() {
 		esac
 		say
 	fi
-	# At a terminal, the first time, with nothing said of the server, or set
-	# up again: what it needs is asked.
+	# The first time, or set up again: what the server needs is asked.
 	lename=
-	if [ -n "$advanced" ] && [ -z "$removing$yes$join" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
-		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary$bare" ] && [ -n "$tls" ] &&
-		(: < /dev/tty) 2> /dev/null; then
-		address=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
-		say "Installing novra-server. A few questions; Enter takes what is in brackets."
+	if [ -n "$asking" ] && [ -z "$removing" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; }; then
+		machine
+		ready
+		find_address
+		say
+		say "${green}Installing novra-server.$off A few questions; Enter takes what is in [brackets]."
 		say
 		say "  1. set it up here: its ways in and a first user"
 		say "  2. for NovraPanel alone: no way in and no user yet; they are added in the panel"
-		ask "Which" 1
-		case "$answer" in
-		1) ;;
-		2) bare=yes ;;
-		*) fail "there is no choice $answer" ;;
-		esac
-		say
-	fi
-	if [ -n "$advanced" ] && [ -n "$bare" ] && [ -z "$removing$yes$panel" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
-		(: < /dev/tty) 2> /dev/null; then
-		address=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
-		if [ -z "$name" ]; then
-			ask "Where clients will reach this machine: its domain name, or its address" "$address"
-			[ "$answer" = "$address" ] || name=$answer
-		fi
-		ask "The port of the API, for the panel" 8090
-		panel=$answer
-		say
-	elif [ -n "$advanced" ] && [ -z "$removing$yes$join" ] && { [ ! -e "$CONFIG" ] || [ -n "$again" ]; } && [ -t 1 ] && [ "$(id -u)" = 0 ] &&
-		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$binary$bare" ] && [ -n "$tls" ] &&
-		(: < /dev/tty) 2> /dev/null; then
-		ask "The server's domain name, if one points to this machine (none: its address${address:+, $address})" ""
-		name=$answer
-		plain "the name" "$name"
-		if [ -n "$name" ]; then
-			ask "Its certificate: 1. its own (links carry its key)  2. from Let's Encrypt for $name  3. from Let's Encrypt for ${address:-its address}" 1
-		else
-			ask "Its certificate: 1. its own (links carry its key)  2. from Let's Encrypt for its address ${address:-} (renewed every few days)" 1
-		fi
-		case "$answer" in
-		2) le=yes ;;
-		3) le=yes lename=$address ;;
-		esac
-		if [ -n "$le" ] && [ -n "$(ss -H -ltn 'sport = :80' 2> /dev/null)" ]; then
-			ask "Port 80 has a website here; its directory, for Let's Encrypt's check" /var/www/html
-			webroot=$answer
-		fi
-		say
-		say "Ways in: tls, xhttp (HTTP/2), ssh (looks like SSH), quic (UDP),"
-		say "reality (looks like a real site), cdn (through Cloudflare), dns (over DNS)."
-		ask "Which, with spaces" "tls xhttp ssh quic"
-		tls=
-		for way in $answer; do
-			case "$way" in
-			tls) tls=yes ;;
-			xhttp) xhttp=yes ;;
-			ssh) ssh=yes ;;
-			quic) quic=yes ;;
-			reality)
-				ask "The real site reality looks like" www.microsoft.com
-				reality=$answer
+		while :; do
+			ask "Which" 1
+			case "$answer" in
+			1) break ;;
+			2)
+				bare=yes
+				break
 				;;
-			cdn)
-				ask "The name at Cloudflare, proxied, pointing here (cdn.example.com)" ""
-				cdn=$answer
-				;;
-			dns)
-				ask "The zone the server answers DNS for (t.example.com)" ""
-				zone=$answer
-				;;
-			*) fail "there is no way in called $way" ;;
+			*) say "1 or 2, please." ;;
 			esac
 		done
-		ask "The first user's name" user1
-		first=$answer
-		ask "Let NovraPanel manage this server? Its API's port (none: no)" ""
-		panel=$answer
+		while :; do
+			ask "This machine's address, as the world reaches it" "$address"
+			if ipaddr "$answer"; then
+				address=$answer
+				break
+			fi
+			say "An IPv4 address, please (203.0.113.5)."
+		done
+		if [ -n "$bare" ]; then
+			ask "Where clients will reach this machine: its domain name, or its address" "$address"
+			[ "$answer" = "$address" ] || name=$answer
+			freeport t 8090 8091 8092 9090 9091
+			ask "The port of the API, for the panel" "$port"
+			panel=$answer
+			taken=" "
+		else
+			ask "The server's domain name, if one points to this machine (none: its address)" ""
+			name=$answer
+			plain "the name" "$name"
+			say
+			say "${bold}The certificate of the ways over TLS:$off"
+			say "  1. Let's Encrypt, for a domain name (it must point to this machine)"
+			say "  2. Let's Encrypt, for this machine's IP address (renewed every few days)"
+			say "  3. Your own certificate files"
+			say "  4. Its own (links carry its key; nothing to renew)"
+			say "  ${blue}1 and 2 need TCP port 80 open to the world, for Let's Encrypt to check.$off"
+			while :; do
+				ask "Choose" 4
+				case "$answer" in
+				1)
+					if [ -z "$name" ]; then
+						ask "The domain name, pointing to this machine" ""
+						[ -n "$answer" ] || continue
+						name=$answer
+						plain "the name" "$name"
+					fi
+					le=yes
+					break
+					;;
+				2)
+					if private "$address"; then
+						say "Let's Encrypt cannot reach $address, an address of a private network; another, please."
+						continue
+					fi
+					le=yes lename=$address
+					break
+					;;
+				3)
+					ask "The certificate's file, with its chain (PEM)" ""
+					[ -f "$answer" ] || { say "There is no file ${answer:-by that name}."; continue; }
+					ownfile=$answer
+					ask "Its key's file" ""
+					[ -f "$answer" ] || { say "There is no file ${answer:-by that name}."; ownfile=; continue; }
+					ownkey=$answer
+					break
+					;;
+				4) break ;;
+				*) say "1, 2, 3 or 4, please." ;;
+				esac
+			done
+			if [ -n "$le" ] && [ -n "$(ss -H -ltn 'sport = :80' 2> /dev/null)" ]; then
+				ask "Port 80 has a website here; its directory, for Let's Encrypt's check" /var/www/html
+				webroot=$answer
+			fi
+			say
+			say "Ways in: tls, xhttp (HTTP/2), ssh (looks like SSH), quic (UDP),"
+			say "reality (looks like a real site), cdn (through Cloudflare), dns (over DNS)."
+			ask "Which, with spaces" "tls xhttp ssh quic"
+			tls=
+			for way in $answer; do
+				case "$way" in
+				tls) tls=yes ;;
+				xhttp) xhttp=yes ;;
+				ssh) ssh=yes ;;
+				quic) quic=yes ;;
+				reality)
+					ask "The real site reality looks like" www.microsoft.com
+					reality=$answer
+					;;
+				cdn)
+					ask "The name at Cloudflare, proxied, pointing here (cdn.example.com)" ""
+					cdn=$answer
+					;;
+				dns)
+					ask "The zone the server answers DNS for (t.example.com)" ""
+					zone=$answer
+					;;
+				*) fail "there is no way in called $way" ;;
+				esac
+			done
+			ask "The first user's name" user1
+			first=$answer
+			if agree "Let NovraPanel manage this server?" n; then
+				freeport t 8090 8091 8092 9090 9091
+				ask "The port of its API, for the panel" "$port"
+				panel=$answer
+				taken=" "
+			fi
+		fi
 		say
 	fi
 	plain "the zone" "$zone"
@@ -566,6 +892,15 @@ main() {
 	plain "the CDN's name" "$cdn"
 	plain "the QUIC ports" "$quicports"
 	plain "the website's directory" "$webroot"
+	plain "the certificate's file" "$ownfile"
+	plain "the key's file" "$ownkey"
+	case "$version" in
+	'' | v[0-9]*.[0-9]*.[0-9]*) ;;
+	*) fail "a release is named like v0.30.0, not $version" ;;
+	esac
+	if [ -n "$ownfile$ownkey" ] && { [ -z "$ownfile" ] || [ -z "$ownkey" ]; }; then
+		fail "-cert-file and -cert-key go together"
+	fi
 	case "$email" in
 	*[!A-Za-z0-9_.@+-]*) fail "the email may hold only letters, digits and _ . @ + -" ;;
 	esac
@@ -622,22 +957,16 @@ main() {
 		[ -z "$acme" ] || [ -n "$name" ] || fail "-acme needs -name, the name Let's Encrypt is to check"
 		[ -z "$acme" ] || [ -z "$le" ] || fail "-acme or -le, not both"
 		[ -n "$le" ] || [ -z "$webroot$email" ] || fail "-webroot and -email go with -le"
+		[ -z "$ownfile" ] || [ -z "$le$acme" ] || fail "one certificate: -le, -acme or -cert-file"
 		[ -n "$tls" ] || [ -z "$acme$name$tlslisten" ] || fail "-name, -acme and -tls-listen are for the way in over TLS, which -no-tls leaves out"
 	fi
 
-	[ "$(uname -s)" = Linux ] || fail "this installs on Linux; elsewhere, take the program from $REPO/releases and run it yourself"
-	[ "$(id -u)" = 0 ] || fail "run it as root (sudo)"
-	if ! command -v systemctl > /dev/null 2>&1 || ! [ -d /run/systemd/system ]; then
-		fail "this machine does not run systemd; take the program from $REPO/releases and start it the way this system starts its services"
-	fi
-
+	machine
 	if [ -n "$removing" ]; then
 		uninstall "$purging"
 		return
 	fi
-
-	work=$(mktemp -d)
-	trap 'rm -rf "$work" "$BIN.new"' EXIT
+	ready
 
 	# The program: a file that was given, or a release, fetched and
 	# compared with the checksums of that release.
@@ -672,8 +1001,8 @@ main() {
 	"$BIN.new" help 2> /dev/null | grep -q 'novra-server init' ||
 		fail "this release of novra-server has no configuration file ($is); install a newer one"
 
-	# This machine's address on the network it reaches the world by.
-	address=$(ip -4 route get 1.1.1.1 2> /dev/null | sed -n 's/.* src \([0-9.]*\).*/\1/p' | head -n 1)
+	# Where the world reaches this machine.
+	[ -n "${address:-}" ] || find_address
 
 	# Set up again: what was there goes aside, kept, before anything new
 	# is written. Its users' links no longer reach the server.
@@ -809,6 +1138,7 @@ main() {
 	# address, proven on port 80: by a server of novra-server's own for
 	# the moment, or through the files of a website that has the port.
 	certfile=
+	certkey=
 	if [ -n "$le" ]; then
 		lefor=${lename:-${name:-$address}}
 		[ -n "$lefor" ] || fail "this machine's address could not be found, which Let's Encrypt is to check; give the server's name with -name"
@@ -839,8 +1169,28 @@ main() {
 		}
 		chown -R "$RUNAS:$RUNAS" "$DIR/certs"
 		certfile=$DIR/certs/$lefor/cert.pem
+		certkey=$DIR/certs/$lefor/key.pem
 		[ -e "$certfile" ] || fail "the certificate is not where it should be: $certfile"
 		grep '^Used for\|^No way' "$work/cert" || true
+	fi
+	# Your own certificate: copied beside the configuration, where the
+	# server, which runs as its own user, reads it.
+	if [ -n "$ownfile" ]; then
+		[ -f "$ownfile" ] || fail "there is no file $ownfile"
+		[ -f "$ownkey" ] || fail "there is no file $ownkey"
+		if [ -e "$CONFIG" ]; then
+			"$BIN.new" cert files "$ownfile" "$ownkey" -config "$CONFIG" -use tls,xhttp,quic,cdn > "$work/cert" 2> "$work/cert-errors" || {
+				cat "$work/cert-errors" >&2
+				fail "the certificate files could not be used (what novra-server said is above)"
+			}
+			grep '^Used for\|^No way' "$work/cert" || true
+		else
+			install -d -m 0750 -o "$RUNAS" -g "$RUNAS" "$DIR/certs" "$DIR/certs/own"
+			install -m 0600 -o "$RUNAS" -g "$RUNAS" "$ownfile" "$DIR/certs/own/cert.pem"
+			install -m 0600 -o "$RUNAS" -g "$RUNAS" "$ownkey" "$DIR/certs/own/key.pem"
+			certfile=$DIR/certs/own/cert.pem
+			certkey=$DIR/certs/own/key.pem
+		fi
 	fi
 
 	# The configuration, the first time: checked whole before anything
@@ -856,7 +1206,7 @@ main() {
 		made=yes
 	elif [ ! -e "$CONFIG" ]; then
 		set -- init -config "$CONFIG" -user "$first" -api "$apilisten"
-		[ -z "$certfile" ] || set -- "$@" -certificate "$certfile" -certificate-key "$DIR/certs/$lefor/key.pem"
+		[ -z "$certfile" ] || set -- "$@" -certificate "$certfile" -certificate-key "$certkey"
 		if [ -n "$zone" ]; then
 			[ -n "$resolvers" ] || resolvers=" -resolver 8.8.8.8 -resolver 1.1.1.1"
 			# shellcheck disable=SC2086 # the resolvers are several arguments
@@ -924,14 +1274,15 @@ main() {
 	# What is running now, if this is not the first time, is kept until
 	# the new one is seen to run.
 	was=
-	if [ -e "$BIN" ] && [ -e "$UNIT" ] && systemctl is-active --quiet "$SERVICE"; then
+	if [ -e "$BIN" ] && { [ -e "$UNIT" ] || [ -e "$RC" ]; } && svc_running; then
 		was=$("$BIN" version 2> /dev/null || echo "another novra-server")
 		cp -p "$BIN" "$work/was-program"
-		cp -p "$UNIT" "$work/was-unit"
+		[ ! -e "$UNIT" ] || cp -p "$UNIT" "$work/was-unit"
 	fi
 
 	mv -f "$BIN.new" "$BIN"
-	cat > "$UNIT" << EOF
+	if [ "$init" = systemd ]; then
+		cat > "$UNIT" << EOF
 [Unit]
 Description=Novra server
 Documentation=$REPO
@@ -978,31 +1329,73 @@ SystemCallArchitectures=native
 [Install]
 WantedBy=multi-user.target
 EOF
+	else
+		cat > "$RC" << EOF
+#!/sbin/openrc-run
+# The Novra server: written by its installer.
+name="novra-server"
+description="Novra server"
+command="$BIN"
+command_args="run -config $CONFIG"
+command_user="$RUNAS:$RUNAS"
+supervisor="supervise-daemon"
+respawn_delay=2
+respawn_max=0
+capabilities="^cap_net_bind_service"
+rc_ulimit="-n 65536"
+output_log="$LOG"
+error_log="$LOG"
+extra_started_commands="reload"
+
+depend() {
+	need net
+	after firewall
+}
+
+start_pre() {
+	checkpath -d -o $RUNAS:$RUNAS -m 0700 "$STATE"
+	checkpath -f -o $RUNAS:$RUNAS -m 0640 "$LOG"
+}
+
+reload() {
+	ebegin "Having novra-server read its file again"
+	supervise-daemon "\$RC_SVCNAME" --signal HUP
+	eend \$?
+}
+EOF
+		chmod 0755 "$RC"
+	fi
 	updater
-	systemctl daemon-reload
-	systemctl enable --now "$SERVICE-update.path" > /dev/null 2>&1 ||
-		say "The watcher that lets a panel bring this server up to date could not be started."
-	systemctl enable "$SERVICE" > /dev/null 2>&1 || fail "the service could not be made to start with the machine"
+	if [ "$init" = systemd ]; then
+		systemctl daemon-reload
+		systemctl enable --now "$SERVICE-update.path" > /dev/null 2>&1 ||
+			warn "The watcher that lets a panel bring this server up to date could not be started."
+		systemctl enable "$SERVICE" > /dev/null 2>&1 || fail "the service could not be made to start with the machine"
+	else
+		rc-update add "$SERVICE-update" default > /dev/null 2>&1 || true
+		# Not started again where it runs: it may be what runs this.
+		rc-service "$SERVICE-update" status > /dev/null 2>&1 || rc-service "$SERVICE-update" start > /dev/null 2>&1 ||
+			warn "The watcher that lets a panel bring this server up to date could not be started."
+		rc-update add "$SERVICE" default > /dev/null 2>&1 || fail "the service could not be made to start with the machine"
+	fi
 	# What an earlier one did, restarts counted against it, is forgotten.
-	systemctl reset-failed "$SERVICE" > /dev/null 2>&1 || true
-	systemctl restart "$SERVICE" || true
+	svc_restart
 
 	# It has started if it is still there after a moment, and was not
 	# started a second time.
-	sleep 3
-	again=$(systemctl show -p NRestarts "$SERVICE" 2> /dev/null | sed 's/.*=//')
-	if ! systemctl is-active --quiet "$SERVICE" || [ "${again:-0}" != 0 ]; then
-		journalctl -u "$SERVICE" -n 20 --no-pager >&2 || true
+	if ! svc_steady; then
+		svc_log
 		if [ -n "$was" ]; then
 			install -m 0755 "$work/was-program" "$BIN.new"
 			mv -f "$BIN.new" "$BIN"
-			cp -p "$work/was-unit" "$UNIT"
-			systemctl daemon-reload
-			systemctl reset-failed "$SERVICE" > /dev/null 2>&1 || true
-			systemctl restart "$SERVICE" || true
+			if [ -e "$work/was-unit" ]; then
+				cp -p "$work/was-unit" "$UNIT"
+				systemctl daemon-reload
+			fi
+			svc_restart
 			fail "the new novra-server did not stay up (what it said is above); the one that ran before is back"
 		fi
-		systemctl disable --now "$SERVICE" > /dev/null 2>&1 || true
+		svc_off
 		fail "novra-server did not stay up; what it said is above"
 	fi
 
@@ -1062,18 +1455,23 @@ EOF
 		*.*) ns=ns-$label.$parent ;;
 		esac
 	fi
-	private=
-	case "$address" in
-	10.* | 192.168.* | 172.1[6-9].* | 172.2[0-9].* | 172.3[01].* | 169.254.* | \
-		100.6[4-9].* | 100.[7-9][0-9].* | 100.1[01][0-9].* | 100.12[0-7].*) private=yes ;;
-	esac
+	privately=
+	! private "$address" || privately=yes
 
 	say
+	say "$green═══════════════════════════════════════════════════════$off"
+	if [ -n "$was" ]; then
+		say "$green  novra-server is brought up to date$off"
+	else
+		say "$green  novra-server is installed$off"
+	fi
+	say "$green═══════════════════════════════════════════════════════$off"
 	say "$is"
 	if [ -n "$was" ]; then
 		say "It takes the place of: $was"
 	fi
 	say "It runs as the service $SERVICE, from $CONFIG."
+	say "It is a service of $init."
 	[ -z "$tlsat" ] || say "It answers TLS on $tlsat."
 	[ -z "$realityat" ] || say "It answers reality on $realityat."
 	[ -z "$cdnat" ] || say "It answers the CDN for $cdnhost on $cdnat."
@@ -1108,7 +1506,7 @@ EOF
 		[ -z "$le" ] || [ -n "$webroot" ] || say "     ufw allow 80/tcp"
 		[ -z "$panel" ] || say "     ufw allow $panel/tcp"
 		[ -z "$dnsat" ] || say "     ufw allow 53"
-	elif systemctl is-active --quiet firewalld 2> /dev/null; then
+	elif [ "$init" = systemd ] && systemctl is-active --quiet firewalld 2> /dev/null; then
 		say "   This machine's firewall is firewalld:"
 		[ -z "$tlsat" ] || say "     firewall-cmd --permanent --add-port=${tlsat##*:}/tcp"
 		[ -z "$realityat" ] || say "     firewall-cmd --permanent --add-port=${realityat##*:}/tcp"
@@ -1136,7 +1534,7 @@ EOF
 			say "     $zone.   NS   that name"
 		fi
 		say
-		if [ -n "$private" ]; then
+		if [ -n "$privately" ]; then
 			say "   $address is an address of a private network. The A record takes the"
 			say "   address the world reaches this machine by, which the provider shows."
 			say
@@ -1212,13 +1610,33 @@ EOF
 			say
 		fi
 	fi
-	say "The menu (users, ways, routing, certificates, the panel):  novra-server"
-	say "More users:      novra-server user add NAME -quota 50GB -days 30"
-	say "What they used:  novra-server user list"
-	say "The key is $KEY. Keep a copy of it, and of"
-	say "$CONFIG: the links people have work only with a server that"
-	say "has this key. What the server does:"
-	say "  journalctl -u $SERVICE -f"
+	warn "The key is $KEY. Keep a copy of it, and of"
+	warn "$CONFIG: the links people have work only with a server that"
+	warn "has this key."
+	say
+	commands
+}
+
+# commands prints what novra-server does, afterwards.
+commands() {
+	say "$blue┌──────────────────────────────────────────────────────────────────┐$off"
+	for c in \
+		"novra-server|the menu: users, ways, routing, more" \
+		"novra-server user add NAME|a user (-quota 50GB -days 30)" \
+		"novra-server user list|the users, and what they used" \
+		"novra-server user show NAME|a user's link (-qr: its code)" \
+		"novra-server start|start it" \
+		"novra-server stop|stop it" \
+		"novra-server restart|start it again" \
+		"novra-server status|how it is" \
+		"novra-server enable|start it with the machine" \
+		"novra-server disable|do not start it with the machine" \
+		"novra-server log|what it wrote last (-f: and next)" \
+		"novra-server update|the latest release" \
+		"novra-server uninstall|remove it"; do
+		printf '%s│%s %-28s %-36s%s│%s\n' "$blue" "$off" "${c%%|*}" "${c#*|}" "$blue" "$off"
+	done
+	say "$blue└──────────────────────────────────────────────────────────────────┘$off"
 }
 
 # Nothing runs before the whole script has arrived.

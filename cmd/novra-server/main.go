@@ -59,6 +59,17 @@ const usage = `usage:
       at a terminal, the menu: users, ways in, routing, certificates, the
       panel and the service, by number
   novra-server menu [-config FILE]
+  novra-server start | stop | restart | reload | status
+      the server's service (reload: it reads its file again)
+  novra-server enable | disable
+      start it with the machine, or not
+  novra-server log [-n LINES] [-f]
+      what it wrote last (50 lines), and with -f what it writes next
+  novra-server update [vX.Y.Z]
+      bring it to the latest release, or to the one named; the key, the
+      configuration and the users stay
+  novra-server uninstall [-purge] [-yes]
+      remove it; with -purge its key, configuration and users too
   novra-server version
   novra-server init [-config FILE] [-zone ZONE] [-resolver ADDR...] [-name NAME]
                     [-address ADDR] [-no-tls] [-acme] [-decoy HOST:PORT]
@@ -155,6 +166,9 @@ const usage = `usage:
       certificates from Let's Encrypt for the server's name or its IP
       address (about six days, renewed by the running server), kept beside
       the configuration; -use puts one in the configuration
+  novra-server cert files CERT KEY [-use all|tls,xhttp,quic,cdn,api]
+      your own certificate and its key (PEM files), copied beside the
+      configuration; -use puts it in the configuration
   novra-server keygen -key FILE
       create a private key file and print its public key
   novra-server pubkey -key FILE
@@ -235,6 +249,14 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return waysCmd(ctx, args, stdout)
 	case "menu":
 		return menuCmd(ctx, args, os.Stdin, stdout, stderr)
+	case "start", "stop", "restart", "reload", "status", "enable", "disable":
+		return serviceCmd(cmd, args, stdout, stderr)
+	case "log", "logs":
+		return logCmd(args, stdout, stderr)
+	case "update":
+		return updateCmd(ctx, args, stdout, stderr)
+	case "uninstall":
+		return uninstallCmd(ctx, args, os.Stdin, stdout, stderr)
 	case "help", "-h", "--help":
 		_, err := fmt.Fprint(stdout, usage)
 		return err
@@ -253,10 +275,15 @@ func namesFirst(args []string, n int) []string {
 	return append(append([]string(nil), args[i:]...), args[:i]...)
 }
 
-// terminal reports whether f is a terminal.
+// terminal reports whether f is a terminal: a character device, and not
+// /dev/null, which is one too.
 func terminal(f *os.File) bool {
 	fi, err := f.Stat()
-	return err == nil && fi.Mode()&os.ModeCharDevice != 0
+	if err != nil || fi.Mode()&os.ModeCharDevice == 0 {
+		return false
+	}
+	null, err := os.Stat(os.DevNull)
+	return err != nil || !os.SameFile(fi, null)
 }
 
 func newFlags(name string) *flag.FlagSet {

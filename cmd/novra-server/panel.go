@@ -121,7 +121,7 @@ func panelCmd(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 	return nil
 }
 
-const restartNote = "Restart the server for it to take this: systemctl restart novra-server"
+const restartNote = "Restart the server for it to take this: novra-server restart"
 
 // PanelLine is what a panel is given to manage a server: where its API is,
 // the token it asks for, and the pin of its certificate's key.
