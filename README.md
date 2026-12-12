@@ -394,7 +394,10 @@ installer runs) and read by `novra-server run`:
   and `stealth` shape its links. The server answers in whichever of the
   three each query asks for, whatever `record` says: the app asks each
   resolver in the roomiest type it lets through, unless its user chose
-  one.
+  one. Wherever it stands in the order, the DNS way is the last resort:
+  the app tries it after every other way, and a session carried by
+  another way as well sends its bytes over DNS only while no other way
+  answers, from the server as from the app.
 - `keyless` lets in clients without a user key: links made before users
   existed. Their traffic is counted as `keyless`.
 - `exit` is what is done with each connection (below).
