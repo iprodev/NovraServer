@@ -398,10 +398,19 @@ what a panel can be built on.
 | `GET /api/system` | the machine: processors, memory, swap, disk, load, uptime, network (in all and per second), sockets, the server's own process |
 | `GET`, `PUT /api/routing` | the routing |
 | `POST /api/reload` | read the file again |
-| `GET /api/reports?since=` | how the ways did for the apps that connected, after `since` (RFC 3339): each report with its time, user, country, the app's mobile network and every way it tried; the last 5,000 are kept in `reports.json` beside the state file, never the address they came from |
+| `GET /api/reports?after=` | how the ways did for the apps that connected: each report numbered (`seq`), with its time, user, country, the app's mobile network, the provider of its network (`asn`, `isp`) and every way it tried; those after the number `after`, or after the time `since` (RFC 3339); the last 5,000 are kept in `reports.json` beside the state file, never the address they came from |
+| `PUT /api/shared` | for a user on several servers, what they used on the others and the devices they have there: `{"ttl_s", "users": {"NAME": {"used_elsewhere", "quota", "devices_elsewhere"}}}`; held `ttl_s` seconds (180 if not given), then forgotten. NovraPanel sends it, so that a user's quota and devices count on all their servers together |
 
 A failure is `{"error": "…"}`, with 400, 401, 404 or 409. A change to a way
 that cannot start (its port taken, say) is undone, and said so with 409.
+
+To tell which provider a report's network is, the server keeps a list of
+networks and their providers, [IPtoASN](https://iptoasn.com/)'s (public
+domain), in `isps.tsv.gz` beside the state file: fetched two minutes after
+it starts and again every week. The apps are told, by provider, which ways
+worked for others there, and try those first. `"isp_list": "off"` in the
+state file keeps the server from fetching it; `"isp_list": "https://…"`
+fetches it from elsewhere.
 
 ### NovraPanel
 
