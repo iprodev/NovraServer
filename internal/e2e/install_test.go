@@ -94,6 +94,10 @@ func TestInstallerSaysWhatIsWrong(t *testing.T) {
 			{[]string{"-acme"}, "-acme needs -name"},
 			{[]string{"-no-tls", "-zone", "t.example.com", "-name", "example.com"}, "which -no-tls leaves out"},
 			{[]string{"-nonsense"}, "there is no option -nonsense"},
+			{[]string{"v1.x"}, "a release is named like v0.30.0"},
+			{[]string{"-cert-file", "/etc/fullchain.pem"}, "-cert-file and -cert-key go together"},
+			{[]string{"-cert-file", "a.pem", "-cert-key", "b.pem", "-le"}, "one certificate: -le, -acme or -cert-file"},
+			{[]string{"-cert-file", "a b.pem", "-cert-key", "b.pem"}, "the certificate's file may hold only"},
 			{[]string{"-zone", "t.example.com", "--", "-protocol", "dnstt"}, "-protocol is no more"},
 			{[]string{"-name", "example.com reboot"}, "the name may hold only"},
 			{[]string{"-user", "$(reboot)"}, "the user may hold only"},
@@ -136,7 +140,7 @@ func TestInstallerSaysWhatIsWrong(t *testing.T) {
 		}
 
 		out, err := exec.Command(shell[0], append(shell[1:], script, "-help")...).Output()
-		if err != nil || !strings.HasPrefix(string(out), "usage: install.sh [options]") || !strings.Contains(string(out), "-uninstall") {
+		if err != nil || !strings.HasPrefix(string(out), "usage: install.sh [vX.Y.Z] [options]") || !strings.Contains(string(out), "-uninstall") {
 			t.Errorf("%s -help: %v\n%s", shell, err, out)
 		}
 	}
@@ -286,6 +290,9 @@ func TestInstaller(t *testing.T) {
 	}
 	address := probe.LocalAddr().(*net.UDPAddr).IP.String()
 	probe.Close()
+	// Which the installer is told: the address the world sees this runner
+	// by cannot be reached from it.
+	t.Setenv("NOVRA_ADDRESS", address)
 	// Whether a resolver of the machine has port 53 on loopback, as the
 	// one of systemd does: then the server answers on the machine's own
 	// address and leaves that resolver alone.
@@ -1129,6 +1136,44 @@ func TestInstaller(t *testing.T) {
 	}
 	if _, err := user.Lookup(installedUser); err == nil {
 		t.Errorf("removed with its key, the user %s is still there", installedUser)
+	}
+
+	// At a terminal it asks, each question with an answer that Enter
+	// takes: set up here, this machine's address, no domain name, its own
+	// certificate (Enter each), the ways tls and ssh, the first user dara,
+	// no panel (Enter).
+	if _, err := exec.LookPath("script"); err != nil {
+		t.Log("no script(1) here to give the installer a terminal: the questions are not tried")
+		return
+	}
+	asking := exec.Command("script", "-qec", "sh "+script+" -binary "+server, "/dev/null")
+	asking.Stdin = strings.NewReader("\n\n\n\ntls ssh\ndara\n\n")
+	asking.Env = append(os.Environ(), "NO_COLOR=1")
+	answered, err := asking.CombinedOutput()
+	text := strings.ReplaceAll(string(answered), "\r", "")
+	t.Logf("\n%s", text)
+	if err != nil {
+		t.Fatalf("installing at a terminal: %v", err)
+	}
+	has("the installer at a terminal", text,
+		"A few questions; Enter takes what is in [brackets].",
+		"This machine's address, as the world reaches it ["+address+"]",
+		"The certificate of the ways over TLS:",
+		"novra-server is installed",
+		"It answers TLS on",
+		"It answers SSH on",
+		"Give dara this link.",
+		"novra-server uninstall")
+	config = sh("cat " + installedConfig)
+	if !strings.Contains(config, `"type": "ssh"`) || strings.Contains(config, `"type": "quic"`) || strings.Contains(config, `"type": "xhttp"`) {
+		t.Errorf("the ways asked for are tls and ssh alone:\n%s", config)
+	}
+	if link := linkOf(text); link != userLink("dara") {
+		t.Errorf("the link printed is not dara's: %s", link)
+	}
+	running()
+	if out, complaints, err := install("-uninstall", "-purge"); err != nil {
+		t.Fatalf("removing what was installed at a terminal: %v\n%s\n%s", err, out, complaints)
 	}
 }
 

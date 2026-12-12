@@ -372,3 +372,68 @@ func TestAPIAddress(t *testing.T) {
 		}
 	}
 }
+
+// Your own certificate is copied beside the configuration and put in the
+// ways that take one; files that are not a certificate and its key are
+// refused.
+func TestOwnCertificateFiles(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "etc", "config.json")
+	if status, _, stderr := execute("init", "-config", config, "-user", "hemn", "-address", "203.0.113.9", "-tls-listen", ":8443"); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	// A certificate of someone's own, for a name, made elsewhere: the
+	// server's own key and certificate files serve as one.
+	elsewhere := filepath.Join(dir, "etc", "tls.crt")
+	key := filepath.Join(dir, "etc", "tls.key")
+	if _, err := os.Stat(elsewhere); err != nil {
+		t.Skipf("init made no certificate of its own to try with: %v", err)
+	}
+	status, out, stderr := execute("cert", "files", elsewhere, key, "-use", "tls", "-config", config)
+	if status != 0 || !strings.Contains(out, "a copy: give the files again") || !strings.Contains(out, "Used for: tls.") {
+		t.Fatalf("cert files: %d %s %s", status, out, stderr)
+	}
+	f, err := server.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	own := filepath.Join(dir, "etc", server.CertsDir, "own", "cert.pem")
+	if f.Inbounds[0].Certificate != own {
+		t.Errorf("the TLS way's certificate is %q, not %q", f.Inbounds[0].Certificate, own)
+	}
+	if info, err := os.Stat(own); err != nil || info.Mode().Perm() != 0o600 {
+		t.Errorf("the copy: %v", err)
+	}
+	if status, out, _ := execute("cert", "list", "-config", config); status != 0 || !strings.Contains(out, "No certificates from Let's Encrypt") {
+		t.Errorf("your own certificate is not one from Let's Encrypt to renew: %d %s", status, out)
+	}
+	if status, _, stderr := execute("cert", "files", elsewhere, config, "-config", config); status != 1 || !strings.Contains(stderr, "not a certificate and its key") {
+		t.Errorf("a file that is not a key: %d %s", status, stderr)
+	}
+	if status, _, _ := execute("cert", "files", elsewhere, "-config", config); status != 2 {
+		t.Error("cert files with one file")
+	}
+}
+
+// What would change the machine is refused before it is done, where it is
+// not right.
+func TestServiceCommands(t *testing.T) {
+	if status, _, stderr := execute("update", "latest-please"); status != 2 || !strings.Contains(stderr, "v0.30.0") {
+		t.Errorf("update with a word: %d %s", status, stderr)
+	}
+	if status, _, _ := execute("update", "v1.2.3", "v1.2.4"); status != 2 {
+		t.Error("update with two releases")
+	}
+	if status, _, stderr := execute("uninstall"); status != 2 || !strings.Contains(stderr, "-yes") {
+		t.Errorf("uninstall without a terminal or -yes: %d %s", status, stderr)
+	}
+	if status, _, _ := execute("restart", "now"); status != 2 {
+		t.Error("restart with an argument")
+	}
+	if got := installerURL("v0.30.0"); got != "https://github.com/iprodev/NovraServer/releases/download/v0.30.0/install.sh" {
+		t.Errorf("the installer of v0.30.0 is at %s", got)
+	}
+	if installerURL("") != installURL {
+		t.Error("the latest installer")
+	}
+}

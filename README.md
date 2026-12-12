@@ -39,28 +39,61 @@ chmod +x novra-server-linux-amd64
 
 ## Setting up a server
 
-The server is a machine outside the censored network, a VPS for example.
-For the way in over DNS it also needs a domain whose DNS records you can
-change. On the machine:
+The server is a machine outside the censored network, a VPS for example
+(Ubuntu, Debian, Fedora, Rocky, Arch, openSUSE or Alpine). For the way in
+over DNS it also needs a domain whose DNS records you can change. On the
+machine, as root, one line:
+
+```sh
+bash <(curl -Ls https://raw.githubusercontent.com/iprodev/NovraServer/main/install.sh)
+```
+
+A release other than the latest: its version after it (`... v0.30.0`). Not
+root yet: `sudo -i` first, then the line.
+
+It asks a few questions, each with an answer in brackets that Enter takes:
+whether to set the server up here or for NovraPanel alone, this machine's
+address as the world reaches it (found by itself, also behind a cloud's
+NAT), the server's domain name if one points to it, the certificate of the
+ways over TLS (1. Let's Encrypt for the domain name, 2. Let's Encrypt for
+the IP address, 3. your own certificate files, 4. its own, the default, which
+the links carry the key of), the ways in (tls xhttp ssh quic), the first
+user (`user1`), and whether NovraPanel is to manage it. On a server installed
+before it asks whether to bring it up to date, set it up again, or remove
+it. What the machine lacks (curl, iproute2, useradd) it installs with the
+machine's own package manager; the server runs as a service of systemd, or
+of OpenRC on Alpine.
+
+Piped into a shell it asks nothing and takes those answers: ways in over
+TLS, XHTTP, SSH and QUIC, each on its usual port or another that is free,
+and a first user, `user1`, whose link and QR code it prints:
 
 ```sh
 curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh | sudo sh
 ```
 
-It asks nothing. The server gets ways in over TLS, XHTTP, SSH and QUIC, each
-on its usual port or another that is free, and a first user, `user1`, whose
-link and QR code it prints. Options shape it otherwise:
+Options shape it otherwise:
 
 ```sh
 curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh |
   sudo sh -s -- -zone t.example.com -user ali
 ```
 
-`-advanced` asks at a terminal instead: the server's domain name, its
-certificate (its own, or one from Let's Encrypt for the name or the IP
-address), its ways in, the first user, and whether NovraPanel is to manage
-it; on a server installed before, whether to bring it up to date, set it up
-again, or remove it.
+`-cert-file FILE -cert-key FILE` gives the ways over TLS your own
+certificate; `-yes` asks nothing at a terminal too; `NOVRA_ADDRESS` is this
+machine's address where it should not find it itself.
+
+Afterwards `novra-server`, alone at a terminal, opens a menu: users, ways
+in, routing, certificates (Let's Encrypt, or your own files), NovraPanel,
+and the service. The service as commands:
+
+```
+novra-server start | stop | restart | reload | status
+novra-server enable | disable          start it with the machine, or not
+novra-server log [-n LINES] [-f]       what it wrote last, and with -f next
+novra-server update [vX.Y.Z]           the latest release, or the one named
+novra-server uninstall [-purge]        remove it; -purge: its key and users too
+```
 
 With [NovraPanel](#novrapanel), you do not run this by hand: the panel's
 *Add server* gives a line to paste on the new machine, with `-join` and an
@@ -134,6 +167,7 @@ again every 30 seconds.
 | `-le`             | a certificate from Let's Encrypt, for `-name` or, without it, for the machine's IP address (short-lived); proven on TCP port 80, or through the files of a website there with `-webroot DIR`; the running server renews it |
 | `-webroot DIR`    | with `-le`, where port 80 has a website: its directory              |
 | `-email ADDRESS`  | with `-le`, where Let's Encrypt may write                           |
+| `-cert-file FILE` | your own certificate for the ways over TLS (PEM, with its chain), copied beside the configuration; with `-cert-key FILE`, its key |
 | `-acme`           | a certificate from Let's Encrypt that the TLS way gets for itself on port 443, for `-name` |
 | `-reality SITE`   | a way in that shows everyone but the server's clients the real site SITE (`www.example.org:443`), on TCP port 443, or 8443 when TLS has 443 |
 | `-cdn NAME`       | a way in through Cloudflare (or another CDN) for NAME, a name of yours the CDN serves, on TCP port 80 |
@@ -143,6 +177,7 @@ again every 30 seconds.
 | `-xhttp`          | a way in over HTTP/2, as Xray's XHTTP, on TCP port 2053 (or another that is free) |
 | `-ssh`            | a way in that is a real SSH connection, as a censor sees it, on TCP port 2222 (or another that is free) |
 | `-yes`            | ask nothing, at a terminal too                                       |
+| `-advanced`       | ask, where stdin is not a terminal (`curl ... \| sudo sh -s -- -advanced`) |
 | `-panel PORT`     | the management API over HTTPS on TCP port PORT, for [NovraPanel](#novrapanel); prints the line to give the panel |
 | `-bare`           | no way in and no user: the server for NovraPanel to set up, its API on the port of `-panel` (8090 if not given); `-name`, if given, is where clients will reach it (its address if not) |
 | `-user NAME`      | the first user (`user1` if not given)                               |
@@ -196,8 +231,9 @@ it up again over the same way or another of the server's.
 
 What it puts on the machine is the program in `/usr/local/bin`, the key,
 the certificate and the configuration in `/etc/novra-server`, what users
-used in `/var/lib/novra-server`, the user `novra-server` and one systemd
-unit. It opens no port in any firewall and changes no other service: where
+used in `/var/lib/novra-server`, the user `novra-server` and its service (a
+systemd unit, or an OpenRC script on Alpine, which writes to
+`/var/log/novra-server.log`). It opens no port in any firewall and changes no other service: where
 the machine's own resolver has port 53 on loopback, as the one of systemd
 does, the server answers on the machine's address and leaves that resolver
 alone, and where another server has port 53, the installer says so and
@@ -208,8 +244,9 @@ machine's files are read-only to it.
 
 The installer is tried in this repository's workflow on Ubuntu 22.04 and
 24.04, on x86-64 and ARM: a machine is set up with it, and the real client
-connects with the link it printed. Other systems with systemd should take
-it the same way and have not been tried.
+connects with the link it printed; its questions are answered through a
+terminal. It is also run in containers of Debian 12 and Fedora 41 (with
+systemd) and Alpine 3.21 (with OpenRC), from what each lacks to removing it.
 
 ## Users
 
@@ -369,7 +406,7 @@ installer runs) and read by `novra-server run`:
   `info` or `warn`; `key_file` the server's key (`server.key` beside the
   file).
 
-`systemctl reload novra-server` (a `SIGHUP`) makes the server read the file
+`novra-server reload` (a `SIGHUP`) makes the server read the file
 again: users, keyless clients, the exit and the ways in take effect at once;
 the key and the API when it is started again. A server may have no way in
 when it has the API: the ways are added through it.
@@ -420,7 +457,7 @@ listen where the panel can reach it, over HTTPS:
 
 ```sh
 sudo novra-server panel -listen 8090
-sudo systemctl restart novra-server
+sudo novra-server restart
 ```
 
 `panel` puts the API on every address, on port 8090, with `"tls": true`

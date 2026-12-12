@@ -56,3 +56,22 @@ jobs:
         run: |
           sudo -E env "PATH=$PATH" "GOMODCACHE=$(go env GOMODCACHE)" NOVRA_INSTALL_TEST=1 \
             go test -v -count=1 -run '^TestInstaller$' ./internal/e2e
+
+  # The installer on other kinds of Linux, in containers: Debian and
+  # Fedora with systemd running, Alpine with OpenRC. What each lacks it
+  # installs with the machine's own package manager.
+  distros:
+    strategy:
+      fail-fast: false
+      matrix:
+        image: [debian:12, fedora:41, alpine:3.21]
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+      - name: build
+        run: make build
+      - name: install it on ${{ matrix.image }}, with what it lacks, use it, remove it
+        run: sh scripts/test-in-container.sh ${{ matrix.image }}

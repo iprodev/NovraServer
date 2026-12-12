@@ -4,6 +4,8 @@ package main
 
 import (
 	"context"
+	"crypto/tls"
+	"crypto/x509"
 	"fmt"
 	"io"
 	"net"
@@ -24,7 +26,7 @@ import (
 // server renews them), and lists, renews and forgets them.
 func certCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error {
 	if len(args) == 0 {
-		return fmt.Errorf("%w: cert get, list, renew or del", errUsage)
+		return fmt.Errorf("%w: cert get, files, list, renew or del", errUsage)
 	}
 	sub, args := args[0], args[1:]
 	flags := newFlags("cert " + sub)
@@ -65,6 +67,47 @@ func certCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		}
 		sameOwnerTree(dir, *config)
 		fmt.Fprintf(stdout, "certificate: %s\nkey:         %s\nuntil:       %s (the running server renews it)\n", c.CertFile, c.KeyFile, c.NotAfter.Format(time.DateTime))
+		if *use != "" {
+			return useCertificate(*config, c, *use, stdout)
+		}
+		return nil
+	case "files":
+		use := flags.String("use", "", "")
+		if err := cli.Parse(flags, namesFirst(args, 2), 2, 2, "CERT KEY"); err != nil {
+			return err
+		}
+		pair, err := tls.LoadX509KeyPair(flags.Arg(0), flags.Arg(1))
+		if err != nil {
+			return fmt.Errorf("these files are not a certificate and its key: %w", err)
+		}
+		leaf, err := x509.ParseCertificate(pair.Certificate[0])
+		if err != nil {
+			return err
+		}
+		if time.Now().After(leaf.NotAfter) {
+			return fmt.Errorf("the certificate ended on %s", leaf.NotAfter.Local().Format("2006-01-02"))
+		}
+		// Copied beside the configuration: the server runs as its own
+		// user, who may not read them where they are.
+		dir := filepath.Join(filepath.Dir(*config), server.CertsDir, "own")
+		if err := os.MkdirAll(dir, 0o750); err != nil {
+			return err
+		}
+		c := certs.Certificate{Name: leafName(leaf), CertFile: filepath.Join(dir, "cert.pem"), KeyFile: filepath.Join(dir, "key.pem"), NotAfter: leaf.NotAfter}
+		for _, f := range [][2]string{{flags.Arg(0), c.CertFile}, {flags.Arg(1), c.KeyFile}} {
+			data, err := os.ReadFile(f[0])
+			if err != nil {
+				return err
+			}
+			if err := os.WriteFile(f[1]+".new", data, 0o600); err != nil {
+				return err
+			}
+			if err := os.Rename(f[1]+".new", f[1]); err != nil {
+				return err
+			}
+		}
+		sameOwnerTree(filepath.Dir(dir), *config)
+		fmt.Fprintf(stdout, "certificate: %s\nkey:         %s\nuntil:       %s (a copy: give the files again when they are renewed)\n", c.CertFile, c.KeyFile, c.NotAfter.Format(time.DateTime))
 		if *use != "" {
 			return useCertificate(*config, c, *use, stdout)
 		}
@@ -113,6 +156,22 @@ func certCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error
 		return certs.Forget(filepath.Join(filepath.Dir(*config), server.CertsDir), flags.Arg(0))
 	}
 	return cli.Bad("there is no command cert %s", sub)
+}
+
+// leafName is the first name or address a certificate is for, other than
+// the loopback's.
+func leafName(leaf *x509.Certificate) string {
+	for _, name := range leaf.DNSNames {
+		if name != "localhost" {
+			return name
+		}
+	}
+	for _, ip := range leaf.IPAddresses {
+		if !ip.IsLoopback() {
+			return ip.String()
+		}
+	}
+	return leaf.Subject.CommonName
 }
 
 // chooseChallenge is how a name is proven where nothing was said: by HTTP

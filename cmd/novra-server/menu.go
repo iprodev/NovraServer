@@ -18,6 +18,9 @@ import (
 // installURL is where the installer of the latest release is.
 const installURL = "https://github.com/iprodev/NovraServer/releases/latest/download/install.sh"
 
+// shortInstall is the installer as people fetch it, newest first.
+const shortInstall = "https://raw.githubusercontent.com/iprodev/NovraServer/main/install.sh"
+
 // menu is the server's menu: what the commands do, asked for by number, as
 // people who manage a server from a phone's terminal like it.
 type menu struct {
@@ -25,7 +28,7 @@ type menu struct {
 	in             *bufio.Reader
 	out, errOut    io.Writer
 	config         string
-	systemd        bool
+	svc            *manager // nil where neither systemd nor OpenRC runs
 	done           bool
 	runCommandLine func(name string, args ...string) error
 }
@@ -38,15 +41,18 @@ func menuCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 		return err
 	}
 	if _, err := os.Stat(*config); err != nil {
-		return fmt.Errorf("%s: %w (install the server first: curl -fsSL %s | sudo sh)", *config, err, installURL)
+		return fmt.Errorf("%s: %w (install the server first: bash <(curl -Ls %s))", *config, err, shortInstall)
 	}
-	_, err := exec.LookPath("systemctl")
-	m := &menu{ctx: ctx, in: bufio.NewReader(stdin), out: stdout, errOut: stderr, config: *config, systemd: err == nil,
+	m := &menu{ctx: ctx, in: bufio.NewReader(stdin), out: stdout, errOut: stderr, config: *config,
 		runCommandLine: func(name string, args ...string) error {
 			cmd := exec.CommandContext(ctx, name, args...)
 			cmd.Stdin, cmd.Stdout, cmd.Stderr = os.Stdin, stdout, stderr
 			return cmd.Run()
 		}}
+	if svc := systemManager(stdout, stderr); !svc.none {
+		svc.run = m.runCommandLine
+		m.svc = &svc
+	}
 	return m.run()
 }
 
@@ -97,17 +103,20 @@ func (m *menu) choose(title string, items []string) string {
 func (m *menu) run() error {
 	for !m.done {
 		fmt.Fprintf(m.out, "\n%s\n", about())
-		if m.systemd {
-			state, _ := exec.Command("systemctl", "is-active", "novra-server").Output()
-			fmt.Fprintf(m.out, "The service: %s\n", strings.TrimSpace(string(state)))
+		if m.svc != nil {
+			state := "stopped"
+			if m.svc.active() {
+				state = "running"
+			}
+			fmt.Fprintf(m.out, "The service: %s\n", state)
 		}
 		fmt.Fprintln(m.out, `
   1. Users
   2. Ways in, and their ports
   3. Routing: sites and addresses through a proxy (LightWarp)
-  4. Certificates from Let's Encrypt
+  4. Certificates: Let's Encrypt, or your own files
   5. NovraPanel: let it manage this server
-  6. The service: restart, its log, update, uninstall
+  6. The service: start, stop, restart, its log, update, uninstall
   0. Leave`)
 		switch m.ask("Choose", "") {
 		case "1":
@@ -326,14 +335,15 @@ func (m *menu) routing() {
 
 func (m *menu) certificates() {
 	for !m.done {
-		switch m.choose("Certificates from Let's Encrypt", []string{
-			"Get one for a domain name (it must point to this machine)",
-			"Get one for this machine's IP address (about six days; renewed by the server)",
-			"List them",
+		choice := m.choose("Certificates (Let's Encrypt checks this machine on TCP port 80 or 443, open to the world)", []string{
+			"Let's Encrypt, for a domain name (it must point to this machine)",
+			"Let's Encrypt, for this machine's IP address (about six days; renewed by the server)",
+			"Your own certificate files",
+			"List those from Let's Encrypt",
 			"Renew them now",
-		}) {
+		})
+		switch choice {
 		case "1", "2":
-			var name string
 			if m.done {
 				return
 			}
@@ -342,8 +352,11 @@ func (m *menu) certificates() {
 				fmt.Fprintln(m.errOut, "novra-server:", err)
 				continue
 			}
-			host := f.Host()
-			name = m.ask("For which name or address", host)
+			question, def := "The domain name", ""
+			if choice == "2" {
+				question, def = "This machine's IP address, as the world reaches it", f.Host()
+			}
+			name := m.ask(question, def)
 			if name == "" {
 				continue
 			}
@@ -365,8 +378,23 @@ func (m *menu) certificates() {
 			m.do(args...)
 			m.offerRestart()
 		case "3":
-			m.do("cert", "list")
+			cert := m.ask("The certificate's file, with its chain (PEM)", "")
+			if cert == "" {
+				continue
+			}
+			key := m.ask("Its key's file", "")
+			if key == "" {
+				continue
+			}
+			args := []string{"cert", "files", cert, key}
+			if m.yes("Use it for the ways in over TLS and for the API?") {
+				args = append(args, "-use", "all")
+			}
+			m.do(args...)
+			m.offerRestart()
 		case "4":
+			m.do("cert", "list")
+		case "5":
 			m.do("cert", "renew", "-force")
 		case "0", "":
 			return
@@ -396,21 +424,68 @@ func (m *menu) panel() {
 
 func (m *menu) service() {
 	for !m.done {
-		switch m.choose("The service", []string{"Restart it", "Its last log lines", "Update to the latest release (users and settings stay)", "Uninstall (the key, settings and users stay)"}) {
+		switch m.choose("The service", []string{
+			"Start it", "Stop it", "Restart it", "Its status", "Its last log lines",
+			"Start it with the machine", "Do not start it with the machine",
+			"Update to the latest release (users and settings stay)",
+			"Uninstall",
+		}) {
 		case "1":
-			m.restart()
+			m.svcDo("start")
 		case "2":
-			m.system("journalctl", "-u", "novra-server", "-n", "40", "--no-pager")
+			if m.yes("Stop the server? Its users cannot connect until it is started") {
+				m.svcDo("stop")
+			}
 		case "3":
-			m.system("sh", "-c", "curl -fsSL "+installURL+" | sh")
+			m.restart()
 		case "4":
+			m.svcDo("status")
+		case "5":
+			if m.svc == nil {
+				fmt.Fprintln(m.errOut, "novra-server: this machine runs neither systemd nor OpenRC")
+				continue
+			}
+			if err := m.svc.log(50, false); err != nil {
+				fmt.Fprintln(m.errOut, "novra-server:", err)
+			}
+		case "6":
+			m.svcDo("enable")
+		case "7":
+			m.svcDo("disable")
+		case "8":
+			if err := updateCmd(m.ctx, nil, m.out, m.errOut); err != nil {
+				fmt.Fprintln(m.errOut, "novra-server:", err)
+			}
+		case "9":
+			purge := m.ask("Remove: 1. the server; its key, settings and users stay  2. the server with everything", "1")
+			if purge != "1" && purge != "2" {
+				continue
+			}
 			if m.yes("Uninstall novra-server?") {
-				m.system("sh", "-c", "curl -fsSL "+installURL+" | sh -s -- -uninstall")
+				args := []string{"-yes"}
+				if purge == "2" {
+					args = append(args, "-purge")
+				}
+				if err := uninstallCmd(m.ctx, args, nil, m.out, m.errOut); err != nil {
+					fmt.Fprintln(m.errOut, "novra-server:", err)
+					continue
+				}
 				m.done = true
 			}
 		case "0", "":
 			return
 		}
+	}
+}
+
+// svcDo does something to the server's service, and says what went wrong.
+func (m *menu) svcDo(action string) {
+	if m.svc == nil {
+		fmt.Fprintln(m.errOut, "novra-server: this machine runs neither systemd nor OpenRC")
+		return
+	}
+	if err := m.svc.do(action); err != nil {
+		fmt.Fprintln(m.errOut, "novra-server:", err)
 	}
 }
 
@@ -425,23 +500,17 @@ func (m *menu) offerReload() {
 	if c, _ := runningAPI(m.ctx, m.config, f); c != nil {
 		return
 	}
-	if m.systemd && m.yes("Have the server read its file again now?") {
-		m.system("systemctl", "reload", "novra-server")
+	if m.svc != nil && m.yes("Have the server read its file again now?") {
+		m.svcDo("reload")
 	}
 }
 
 func (m *menu) offerRestart() {
-	if m.systemd && m.yes("Restart the server now?") {
+	if m.svc != nil && m.yes("Restart the server now?") {
 		m.restart()
 	}
 }
 
 func (m *menu) restart() {
-	m.system("systemctl", "restart", "novra-server")
-}
-
-func (m *menu) system(name string, args ...string) {
-	if err := m.runCommandLine(name, args...); err != nil {
-		fmt.Fprintf(m.errOut, "%s: %v\n", name, err)
-	}
+	m.svcDo("restart")
 }
