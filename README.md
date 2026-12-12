@@ -76,7 +76,9 @@ to the panel, which reaches it and adds it; the panel then makes the users.
 Where the panel cannot reach the server (a provider's firewall in the way),
 the installer says which port to open, and prints the line to add it by hand.
 `-bare -panel 8090` still installs a server with no way in at all, for the
-panel to set up.
+panel to set up. NovraPanel's own installer installs a server on its machine
+too, with `-panel-here`: no user, the management API kept on the loopback,
+and the server given to the panel there at once.
 
 Every way takes a port that nothing else on the machine has: where a
 website has 443, TLS answers on 8443 (or another that is free), and the

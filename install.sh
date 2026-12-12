@@ -56,6 +56,10 @@ and the panel.
   -join ADDRESS     hand the server to a NovraPanel: ADDRESS is what the
                     panel's Add server gives (https://…/join/…). The panel
                     then manages its users; no user is made here
+  -panel-here       for NovraPanel on this same machine (its installer
+                    runs this): no user is made here, the management API
+                    stays on the loopback, and the panel is given the
+                    server at once
   -advanced         ask for the server's name, certificate and ways in,
                     at a terminal; on a server installed before, whether to
                     bring it up to date, set it up again or remove it
@@ -340,6 +344,7 @@ main() {
 	userset=
 	advanced=
 	join=
+	here=
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
@@ -400,6 +405,10 @@ main() {
 			;;
 		-advanced)
 			advanced=yes
+			shift
+			;;
+		-panel-here)
+			here=yes
 			shift
 			;;
 		-bare)
@@ -588,6 +597,12 @@ main() {
 		[ -z "$userset" ] || fail "-join makes no user here: the panel makes them"
 		first=
 		[ -n "$panel" ] || panel=8090
+	fi
+	if [ -n "$here" ]; then
+		[ -z "$bare$removing$join$panel" ] || fail "-panel-here is for a panel on this machine: not with -bare, -join, -panel or -uninstall"
+		[ -z "$userset" ] || fail "-panel-here makes no user here: the panel makes them"
+		command -v novra-panel > /dev/null 2>&1 || fail "-panel-here needs NovraPanel installed on this machine first"
+		first=
 	fi
 	# Nothing said of the ways in, the first time: the usual ones.
 	if [ -z "$advanced$bare$removing" ] && [ ! -e "$CONFIG" ] && [ -n "$tls" ] && [ -z "$zone$reality$cdn$quic$xhttp$ssh" ]; then
@@ -873,13 +888,22 @@ main() {
 			fail "the configuration could not be written (what novra-server said is above)"
 		}
 		made=yes
-	elif [ -z "$join" ] && { [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra$reality$cdn$quic$xhttp$ssh$bare" ] || [ -z "$tls" ] || [ "$first" != user1 ]; }; then
+	elif [ -z "$join$here" ] && { [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra$reality$cdn$quic$xhttp$ssh$bare" ] || [ -z "$tls" ] || [ "$first" != user1 ]; }; then
 		say "The configuration $CONFIG is kept; what shapes it is used the first time only."
 		[ -z "$bare" ] || say "To start from nothing, for the panel: install.sh -uninstall -purge, and then this again."
 	fi
 	chown "$RUNAS:$RUNAS" "$CONFIG"
 	chmod 0600 "$CONFIG"
 
+	# For NovraPanel on this machine: the API over HTTPS, on the loopback
+	# where it is, and a line that says so.
+	if [ -n "$here" ]; then
+		apiat=$("$BIN.new" api -config "$CONFIG" 2> /dev/null) || apiat=127.0.0.1:8090
+		"$BIN.new" panel -config "$CONFIG" -listen "127.0.0.1:${apiat##*:}" -address 127.0.0.1 > "$work/panel" 2> "$work/panel-errors" || {
+			cat "$work/panel-errors" >&2
+			fail "the management API could not be made ready for the panel (what novra-server said is above)"
+		}
+	fi
 	# For NovraPanel: the API over HTTPS on the port asked for, and the line
 	# the panel is given. The machine's address is said where the
 	# configuration names none.
@@ -995,6 +1019,14 @@ EOF
 
 	# Handed to the panel, which reaches the server before it answers.
 	joined=
+	if [ -n "$here" ]; then
+		panelconfig=/etc/novra-panel/config.json
+		if novra-panel add "$(cat "$work/panel")" -name "$(hostname -s 2> /dev/null || echo 'this machine')" -config "$panelconfig" > "$work/join" 2> "$work/join-errors"; then
+			joined=yes
+		fi
+		# The panel's file of servers is its own to write again.
+		[ ! -e "${panelconfig%/*}/servers.json" ] || chown novra-panel:novra-panel "${panelconfig%/*}/servers.json" 2> /dev/null || true
+	fi
 	if [ -n "$join" ]; then
 		say "Handing this server to the panel..."
 		if "$BIN" join "$join" -config "$CONFIG" -line "$(cat "$work/panel")" > "$work/join" 2> "$work/join-errors"; then
@@ -1123,7 +1155,7 @@ EOF
 		say
 		step=$((step + 1))
 	fi
-	if [ -n "$bare$join" ]; then
+	if [ -n "$bare$join$here" ]; then
 		:
 	elif [ -n "$made" ]; then
 		say "$step. Give $first this link. They paste it into the app, or scan the"
@@ -1144,10 +1176,21 @@ EOF
 		say "   A user's link, and its code:  novra-server user show NAME -qr"
 		say
 	fi
-	[ -n "$bare$join" ] || step=$((step + 1))
-	if [ -n "$joined" ]; then
+	[ -n "$bare$join$here" ] || step=$((step + 1))
+	if [ -n "$joined" ] && [ -n "$here" ]; then
+		say "$step. It is in NovraPanel on this machine. Add its customers there; their links"
+		say "   and pages come from there."
+		say
+	elif [ -n "$joined" ]; then
 		say "$step. $(cat "$work/join")"
 		say "   Add its customers in the panel; their links and pages come from there."
+		say
+	elif [ -n "$here" ]; then
+		say "$step. NovraPanel here did not take it:"
+		sed 's/^novra-panel: /   /' "$work/join-errors"
+		say "   Add it in the page by hand (Add server, then \"by its line\") with this line:"
+		say
+		sed 's/^/     /' "$work/panel"
 		say
 	elif [ -n "$join" ]; then
 		say "$step. The panel did not take this server:"
