@@ -52,6 +52,8 @@ WATCHER=/usr/local/lib/novra-server/update-watch
 UPDATER_PATH=/etc/systemd/system/novra-server-update.path
 UPDATER_SERVICE=/etc/systemd/system/novra-server-update.service
 UPDATER_RC=/etc/init.d/novra-server-update
+BBR_MODULES=/etc/modules-load.d/novra-server.conf
+BBR_SYSCTL=/etc/sysctl.d/90-novra-server.conf
 RAW=https://raw.githubusercontent.com/iprodev/NovraServer/main/install.sh
 
 usage() {
@@ -384,7 +386,7 @@ uninstall() {
 			rc-update del "$s" default > /dev/null 2>&1 || true
 		done
 	fi
-	rm -f "$UNIT" "$RC" "$BIN" "$BIN.new" "$UPDATER" "$WATCHER" "$UPDATER_PATH" "$UPDATER_SERVICE" "$UPDATER_RC" "$DIR/updater" "$DIR/update-request"
+	rm -f "$UNIT" "$RC" "$BIN" "$BIN.new" "$UPDATER" "$WATCHER" "$UPDATER_PATH" "$UPDATER_SERVICE" "$UPDATER_RC" "$DIR/updater" "$DIR/update-request" "$BBR_MODULES" "$BBR_SYSCTL"
 	if [ "$init" = systemd ]; then
 		systemctl daemon-reload
 		systemctl reset-failed "$SERVICE" > /dev/null 2>&1 || true
@@ -399,6 +401,35 @@ uninstall() {
 		userdel "$RUNAS" > /dev/null 2>&1 || true
 	fi
 	say "novra-server is removed, with its key, its configuration and its user."
+}
+
+# BBR for the server's ways over TCP, which ask for it: where packets are
+# lost, as on the networks of the countries that censor, CUBIC, Linux's
+# own, carries a tenth of what BBR does. The module is loaded, now and at
+# each boot, and BBR put among the congestion controls a program may choose
+# for its own connections; the machine's default is left as it is, and so
+# is everything else that runs on it.
+bbr() {
+	available=/proc/sys/net/ipv4/tcp_available_congestion_control
+	allowed=/proc/sys/net/ipv4/tcp_allowed_congestion_control
+	grep -qw bbr "$available" 2> /dev/null || modprobe tcp_bbr > /dev/null 2>&1 || true
+	if ! grep -qw bbr "$available" 2> /dev/null; then
+		say "This machine's kernel has no BBR: the server's ways use its own congestion control, and carry less where packets are lost."
+		return
+	fi
+	mkdir -p "${BBR_MODULES%/*}" && echo tcp_bbr > "$BBR_MODULES" 2> /dev/null || true
+	if ! grep -qw bbr "$allowed" 2> /dev/null; then
+		list="$(cat "$allowed") bbr"
+		if sysctl -q -w "net.ipv4.tcp_allowed_congestion_control=$list" > /dev/null 2>&1 ||
+			{ printf '%s\n' "$list" > "$allowed"; } 2> /dev/null; then
+			mkdir -p "${BBR_SYSCTL%/*}" &&
+				printf '# novra-server: its ways may choose BBR. Written by its installer.\nnet.ipv4.tcp_allowed_congestion_control = %s\n' "$list" > "$BBR_SYSCTL" 2> /dev/null || true
+		else
+			say "BBR could not be made available to the server here: its ways use the machine's own congestion control."
+			return
+		fi
+	fi
+	say "Its ways over TCP use BBR, which carries far more where packets are lost; the machine's other programs are left as they were."
 }
 
 # The sockets that listen on a port (u: UDP, t: TCP), without the server's
@@ -1366,6 +1397,7 @@ EOF
 		chmod 0755 "$RC"
 	fi
 	updater
+	bbr
 	if [ "$init" = systemd ]; then
 		systemctl daemon-reload
 		systemctl enable --now "$SERVICE-update.path" > /dev/null 2>&1 ||

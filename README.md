@@ -521,6 +521,20 @@ With `"mode": "pipe", "upstream": "HOST:PORT"` every connection goes to one
 place instead, a SOCKS5 proxy for example; the links it gives then use the
 `socks5` exit.
 
+## BBR
+
+The ways over TCP ask for BBR for their connections where the system lets
+the server choose it. Where packets are lost, as on the networks of the
+countries that censor, CUBIC, Linux's own, carries a tenth of what BBR does:
+through a 20 Mbit/s link that lost 1 % of its packets at 100 ms, a download
+over the TLS way carried 0.8 to 1.9 Mbit/s with CUBIC and about 17 with
+BBR. The installer loads the module `tcp_bbr` (and at each boot, in
+`/etc/modules-load.d/novra-server.conf`) and puts BBR among the congestion
+controls a program may choose (`/etc/sysctl.d/90-novra-server.conf`); the
+machine's default, and every other program on it, are left as they were.
+The server's log says, for each way, which it uses (`congestion=bbr`).
+`NOVRA_TCP_CONGESTION=system` in its environment keeps the machine's own.
+
 ## Clients
 
 People connect with the command line client from

@@ -479,6 +479,7 @@ func TestInstaller(t *testing.T) {
 
 	// The first installation.
 	t.Log("— a first installation")
+	congestionBefore := sh("cat /proc/sys/net/ipv4/tcp_congestion_control")
 	out, complaints, err = install(append(fromFile, narrowed...)...)
 	if err != nil {
 		t.Fatalf("installing: %v\n%s\n%s", err, out, complaints)
@@ -541,6 +542,27 @@ func TestInstaller(t *testing.T) {
 	}
 	key := publicKey()
 	connects(link)
+	// BBR, where the kernel has it: the server may choose it, and its
+	// TLS way's connections have it; the machine's default is as it was.
+	if after := sh("cat /proc/sys/net/ipv4/tcp_congestion_control"); after != congestionBefore {
+		t.Errorf("the machine's congestion control was %s, and is %s after the installation", congestionBefore, after)
+	}
+	if strings.Contains(sh("cat /proc/sys/net/ipv4/tcp_available_congestion_control"), "bbr") {
+		if allowed := sh("cat /proc/sys/net/ipv4/tcp_allowed_congestion_control"); !strings.Contains(allowed, "bbr") {
+			t.Errorf("BBR is not among what a program may choose: %s", allowed)
+		}
+		if said := sh("journalctl --no-pager -u " + installedService + " | grep 'serving TLS'"); !strings.Contains(said, "congestion=bbr") {
+			t.Errorf("the TLS way does not use BBR: %s", said)
+		}
+		for _, path := range []string{"/etc/modules-load.d/novra-server.conf"} {
+			if _, err := os.Stat(path); err != nil {
+				t.Errorf("BBR is not loaded at boot: %v", err)
+			}
+		}
+	} else {
+		t.Log("this kernel has no BBR")
+		has("the installer", out, "This machine's kernel has no BBR")
+	}
 
 	// Users through the running server: one added connects, and what
 	// hemn used shows.
@@ -757,7 +779,7 @@ func TestInstaller(t *testing.T) {
 		t.Fatalf("removing: %v\n%s\n%s", err, out, complaints)
 	}
 	has("the installer", out, "are still in "+installedDir)
-	for _, path := range []string{installedProgram, installedUnit} {
+	for _, path := range []string{installedProgram, installedUnit, "/etc/modules-load.d/novra-server.conf", "/etc/sysctl.d/90-novra-server.conf"} {
 		if _, err := os.Stat(path); err == nil {
 			t.Errorf("removed, %s is still there", path)
 		}
