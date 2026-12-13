@@ -227,6 +227,10 @@ func (m *menu) ways() {
 				args = append(args, "-host", m.ask("The name at Cloudflare, proxied, pointing here (cdn.example.com)", ""))
 			case server.InboundDNS:
 				args = append(args, "-zone", m.ask("The zone the server answers DNS for (t.example.com)", ""))
+			case server.InboundXHTTP:
+				if strings.HasPrefix(strings.ToLower(m.ask("Without TLS, as plain web requests (y/N)", "n")), "y") {
+					args = append(args, "-plain")
+				}
 			}
 			if kind != server.InboundDNS {
 				if p := m.ask("Its port (none: one that is free)", ""); p != "" {

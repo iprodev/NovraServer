@@ -172,6 +172,24 @@ func TestWays(t *testing.T) {
 	if status, _, _ := execute("ways", "add", "vmess", "-config", config); status != 2 {
 		t.Error("a way there is no such thing as")
 	}
+	// XHTTP without TLS: plain web requests, said so in the list.
+	plainPort := server.FreePort("tcp", 0)
+	if status, out, stderr := execute("ways", "add", "xhttp", "-plain", "-port", fmt.Sprint(plainPort), "-config", config); status != 0 || !strings.Contains(out, "Added xhttp") {
+		t.Fatalf("ways add xhttp -plain: %d %s %s", status, out, stderr)
+	}
+	f, _ = server.ReadFile(config)
+	if in := f.Inbounds[3]; !in.Plain || in.Name != "" || in.Certificate != "" || in.Address != fmt.Sprintf("203.0.113.7:%d", plainPort) {
+		t.Fatalf("the plain way: %+v", in)
+	}
+	if _, out, _ := execute("ways", "list", "-config", config); !strings.Contains(out, "(plain HTTP, no TLS)") {
+		t.Errorf("the list does not say the way is plain: %s", out)
+	}
+	if status, _, _ := execute("ways", "add", "tls", "-plain", "-config", config); status == 0 {
+		t.Error("a plain TLS way")
+	}
+	if status, _, _ := execute("ways", "del", "4", "-config", config); status != 0 {
+		t.Fatal("ways del 4")
+	}
 	if status, _, _ := execute("ways", "del", "3", "-config", config); status != 0 {
 		t.Fatal("ways del")
 	}

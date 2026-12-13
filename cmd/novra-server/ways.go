@@ -119,7 +119,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	flags := newFlags("ways " + sub)
 	config := flags.String("config", server.DefaultFile, "")
 	var spec server.WaySpec
-	var obfs, allWays *bool
+	var obfs, plain, allWays *bool
 	var edit wayEdit
 	switch sub {
 	case "set":
@@ -134,6 +134,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		flags.StringVar(&spec.Zone, "zone", "", "")
 		flags.StringVar(&spec.Ports, "ports", "", "")
 		obfs = flags.Bool("obfs", false, "")
+		plain = flags.Bool("plain", false, "")
 	}
 	var err error
 	switch sub {
@@ -197,7 +198,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		return nil
 	case "add":
 		spec.Type = strings.ToLower(flags.Arg(0))
-		spec.Obfs = *obfs
+		spec.Obfs, spec.Plain = *obfs, *plain
 		if !slices.Contains(server.WayTypes, spec.Type) {
 			return cli.Bad("a way to add is %s", strings.Join(server.WayTypes, ", "))
 		}
@@ -285,6 +286,9 @@ func printWays(w io.Writer, views []server.WayView) error {
 		reach := v.Reach
 		if v.Host != "" {
 			reach += " (through the CDN)"
+		}
+		if v.Plain {
+			reach += " (plain HTTP, no TLS)"
 		}
 		state := v.State
 		if v.Disabled {

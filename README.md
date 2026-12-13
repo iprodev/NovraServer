@@ -212,6 +212,14 @@ connection, greeted as OpenSSH greets, with the server's host key in the
 link; the session goes in an SSH channel, so a censor sees SSH, as it does
 with GOST's SSH way.
 
+An XHTTP way can also go without TLS: `novra-server ways add xhttp -plain`
+(or the panel) puts one on port 80, or another port of plain web sites if
+that is taken. A filter that stops TLS to the server but lets plain web
+requests through sees a GET with an event stream and POSTs to a secret
+path; what they carry is sealed by the session's own encryption, so it
+sees neither who the user is nor where they go, and the app knows the
+server by its key. It has no certificate and comes once in the links.
+
 Each way over TLS (TLS, reality, the CDN's and XHTTP) is in the links three
 times: with the handshake sent whole, in pieces, and in tiny pieces over the
 name it asks for, against filters that look for the name in one packet. The
@@ -300,6 +308,7 @@ novra-server ways port 2 8443        # way 2 on port 8443
 novra-server ways add ssh            # a new way, on a port that is free
 novra-server ways add reality -target www.example.org
 novra-server ways add cdn -host cdn.example.com
+novra-server ways add xhttp -plain    # plain web requests, without TLS
 novra-server ways off 3              # and on, del
 novra-server ways check              # fails if a way cannot listen
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # change a way's settings
