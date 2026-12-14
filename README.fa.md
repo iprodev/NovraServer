@@ -322,6 +322,8 @@ novra-server ways add ssh            # راه تازه، روی پورتی که 
 novra-server ways add reality -target www.example.org
 novra-server ways add cdn -host cdn.example.com
 novra-server ways add xhttp -plain    # درخواست‌های سادهٔ وب، بدون TLS
+novra-server ways add xhttp -http3    # روی HTTP/2 و HTTP/3 (QUIC، همان پورت روی UDP)
+novra-server ways set 2 -http3       # HTTP/3 برای راهی که هست (-no-http3: خاموش)
 novra-server ways off 3              # و on و del
 novra-server ways check              # اگر راهی نتواند گوش بدهد خطا می‌دهد
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # تغییر تنظیمات یک راه
@@ -336,6 +338,13 @@ novra-server ways address vpn.example.org -ways   # همه‌ی راه‌ها ا
 اگر سرور در حال اجرا نباشد، فایل عوض می‌شود و سرور وقتی راه بیفتد یا reload شود آن را
 می‌گیرد. پورت هر راه در لینک‌هاست، پس بعد از تغییر لینک مردم را دوباره بدهید
 (`novra-server user show NAME -qr`).
+
+راه XHTTP روی TLS می‌تواند HTTP/3 هم بدهد (`-http3`): روی همان پورت با UDP هم گوش می‌دهد
+و به مرورگرهایی که با TCP می‌پرسند این را می‌گوید (`Alt-Svc`)، مثل سایتی که HTTP/3 دارد.
+لینک‌ها کنار بقیه یک راه روی HTTP/3 می‌گیرند؛ در اندروید پشته‌ی شبکه‌ی کروم در اپ آن را
+هر جا UDP رد شود با UDP و هر جا نه با TCP می‌برد. پورت را روی UDP هم باز کنید. از راه
+CDN، خود CDN است که با HTTP/3 به آن می‌رسند. اپ و NovraPanel راه‌های XHTTP را به اسم آنچه
+حرف می‌زنند صدا می‌زنند: HTTP/2، HTTP/3، و HTTP برای راه بدون TLS.
 
 ## مسیریابی
 
@@ -481,8 +490,8 @@ JSON روی HTTP، روی آدرسی که در `api` است (loopback ماشین
 | `DELETE /api/users/NAME` | پاک کردن مشتری |
 | `GET /api/users/NAME/link` | لینک (تا سرور راه ورودی ندارد، 409) |
 | `GET /api/inbounds` | راه‌های ورود، شماره‌دار از ۱، با حال هر کدام: `state` یکی از `serving`، `failed` (با `error`) یا `off` |
-| `POST /api/inbounds` | افزودن راه: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs"}`؛ اگر `port` نباشد روی پورت آزادی از پورت‌های معمول آن نوع؛ همان لحظه کار می‌کند |
-| `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `ports`، `obfs`، `ssh_user`، `banner`، `new_secret`) |
+| `POST /api/inbounds` | افزودن راه: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3"}`؛ اگر `port` نباشد روی پورت آزادی از پورت‌های معمول آن نوع؛ همان لحظه کار می‌کند |
+| `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `ports`، `obfs`، `ssh_user`، `banner`، `new_secret`، `http3`) |
 | `DELETE /api/inbounds/N` | برداشتن راه N |
 | `PUT /api/inbounds/N/certificate` | گواهی راه N: `{"use": "files", "certificate", "key"}` (PEM، زنجیره بعد از گواهی؛ در `own-certs/` نگه داشته می‌شود)، `{"use": "letsencrypt", "name", "email"}` (بی `name`، نام راه یا آدرس ماشین؛ تا سه دقیقه)، یا `{"use": "self"}`؛ با `"all": true` برای همه‌ی راه‌هایی که گواهی می‌گیرند. راه‌ها برمی‌گردند، هر کدام با `cert`: `source`، `names`، `issuer`، `not_after`، `for` (آنچه اپ می‌سنجد)، `fits`، `trusted`، `fingerprint` |
 | `PUT /api/address` | جایی که کلاینت‌ها به ماشین می‌رسند: `{"address", "ways"}`؛ با `ways` همه‌ی راه‌ها به آنجا می‌روند |

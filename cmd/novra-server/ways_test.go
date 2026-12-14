@@ -189,6 +189,31 @@ func TestWays(t *testing.T) {
 	if status, _, _ := execute("ways", "add", "tls", "-plain", "-config", config); status == 0 {
 		t.Error("a plain TLS way")
 	}
+	// HTTP/3 as well: the port over UDP too, said in the list; turned
+	// off and on again.
+	if status, out, stderr := execute("ways", "set", "4", "-http3", "-config", config); status == 0 {
+		t.Errorf("HTTP/3 on a plain way: %s %s", out, stderr)
+	}
+	if status, out, stderr := execute("ways", "add", "xhttp", "-http3", "-config", config); status != 0 {
+		t.Fatalf("ways add xhttp -http3: %d %s %s", status, out, stderr)
+	}
+	f, _ = server.ReadFile(config)
+	h3 := f.Inbounds[4]
+	if !h3.HTTP3 || h3.Plain {
+		t.Fatalf("the way over HTTP/3: %+v", h3)
+	}
+	if _, out, _ := execute("ways", "list", "-config", config); !strings.Contains(out, "(and HTTP/3)") || !strings.Contains(out, "udp "+h3.Listen) {
+		t.Errorf("the list does not say the way offers HTTP/3: %s", out)
+	}
+	if status, _, stderr := execute("ways", "set", "5", "-no-http3", "-config", config); status != 0 {
+		t.Fatalf("ways set -no-http3: %s", stderr)
+	}
+	if f, _ := server.ReadFile(config); f.Inbounds[4].HTTP3 {
+		t.Error("-no-http3 left it on")
+	}
+	if status, _, _ := execute("ways", "del", "5", "-config", config); status != 0 {
+		t.Fatal("ways del 5")
+	}
 	if status, _, _ := execute("ways", "del", "4", "-config", config); status != 0 {
 		t.Fatal("ways del 4")
 	}

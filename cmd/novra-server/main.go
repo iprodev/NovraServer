@@ -132,17 +132,19 @@ const usage = `usage:
   novra-server ways [list] | port N PORT | off N | on N | del N | check
   novra-server ways add tls|reality|xhttp|quic|ssh|cdn|dns [-port PORT] [-target SITE]
                     [-ssh-user NAME] [-host NAME] [-zone ZONE] [-ports A-B] [-obfs] [-plain]
+                    [-http3]
   novra-server ways set N [-address HOST[:PORT]] [-name NAME] [-host NAME] [-path PATH]
                     [-mode M] [-target SITE] [-server-names A,B] [-decoy HOST:PORT]
                     [-fingerprint F] [-forms whole,pieces,sni] [-zone Z] [-resolvers A,B]
                     [-record R] [-stealth] [-ports A-B] [-obfs | -no-obfs] [-ssh-user U]
-                    [-banner B] [-new-secret]
+                    [-banner B] [-new-secret] [-http3 | -no-http3]
   novra-server ways address [HOST [-ways]]
       the ways in, numbered as list shows them, with how each fares; a new
       one on a free port. Through the running server where it answers, and
       then at once; else in the file. check fails if a way cannot listen.
       add xhttp -plain: plain web requests, without TLS (on port 80 if free;
-      what they carry is still sealed).
+      what they carry is still sealed). -http3: over HTTP/3 as well, QUIC
+      on the same port over UDP (open it too), as sites that offer it.
       set changes a way's settings ("" takes one back to its default).
       address: where clients reach this machine (a name, which may point
       to IPv4 and IPv6 both, or an address), for the ways added later, and

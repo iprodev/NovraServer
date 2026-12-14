@@ -230,6 +230,8 @@ func (m *menu) ways() {
 			case server.InboundXHTTP:
 				if strings.HasPrefix(strings.ToLower(m.ask("Without TLS, as plain web requests (y/N)", "n")), "y") {
 					args = append(args, "-plain")
+				} else if strings.HasPrefix(strings.ToLower(m.ask("Over HTTP/3 as well, QUIC on the same port over UDP (y/N)", "n")), "y") {
+					args = append(args, "-http3")
 				}
 			}
 			if kind != server.InboundDNS {

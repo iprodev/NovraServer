@@ -119,7 +119,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	flags := newFlags("ways " + sub)
 	config := flags.String("config", server.DefaultFile, "")
 	var spec server.WaySpec
-	var obfs, plain, allWays *bool
+	var obfs, plain, h3, allWays *bool
 	var edit wayEdit
 	switch sub {
 	case "set":
@@ -135,6 +135,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		flags.StringVar(&spec.Ports, "ports", "", "")
 		obfs = flags.Bool("obfs", false, "")
 		plain = flags.Bool("plain", false, "")
+		h3 = flags.Bool("http3", false, "")
 	}
 	var err error
 	switch sub {
@@ -198,7 +199,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		return nil
 	case "add":
 		spec.Type = strings.ToLower(flags.Arg(0))
-		spec.Obfs, spec.Plain = *obfs, *plain
+		spec.Obfs, spec.Plain, spec.HTTP3 = *obfs, *plain, *h3
 		if !slices.Contains(server.WayTypes, spec.Type) {
 			return cli.Bad("a way to add is %s", strings.Join(server.WayTypes, ", "))
 		}
@@ -290,6 +291,9 @@ func printWays(w io.Writer, views []server.WayView) error {
 		if v.Plain {
 			reach += " (plain HTTP, no TLS)"
 		}
+		if v.HTTP3 {
+			reach += " (and HTTP/3)"
+		}
 		state := v.State
 		if v.Disabled {
 			state = "off"
@@ -331,6 +335,7 @@ func wayNumber(views []server.WayView, which string) (int, error) {
 type wayEdit struct {
 	strings                          map[string]*string
 	stealth, obfs, noObfs, newSecret *bool
+	h3, noH3                         *bool
 }
 
 // The settings of a way ways set changes, by flag.
@@ -345,6 +350,8 @@ func (e *wayEdit) flags(fs *flag.FlagSet) {
 	e.obfs = fs.Bool("obfs", false, "")
 	e.noObfs = fs.Bool("no-obfs", false, "")
 	e.newSecret = fs.Bool("new-secret", false, "")
+	e.h3 = fs.Bool("http3", false, "")
+	e.noH3 = fs.Bool("no-http3", false, "")
 }
 
 func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
@@ -382,6 +389,13 @@ func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
 	if *e.obfs || *e.noObfs {
 		on := *e.obfs
 		req.Obfs = &on
+	}
+	if *e.h3 && *e.noH3 {
+		return req, cli.Bad("give -http3 or -no-http3, not both")
+	}
+	if *e.h3 || *e.noH3 {
+		on := *e.h3
+		req.HTTP3 = &on
 	}
 	req.NewSecret = *e.newSecret
 	if len(given) == 0 || (len(given) == 1 && given["config"]) {

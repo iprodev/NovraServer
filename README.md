@@ -309,6 +309,8 @@ novra-server ways add ssh            # a new way, on a port that is free
 novra-server ways add reality -target www.example.org
 novra-server ways add cdn -host cdn.example.com
 novra-server ways add xhttp -plain    # plain web requests, without TLS
+novra-server ways add xhttp -http3    # over HTTP/2 and HTTP/3 (QUIC, the same port over UDP)
+novra-server ways set 2 -http3       # HTTP/3 for a way there is (-no-http3: off)
 novra-server ways off 3              # and on, del
 novra-server ways check              # fails if a way cannot listen
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # change a way's settings
@@ -320,6 +322,15 @@ novra-server ways address vpn.example.org -ways   # every way reached there
 an address, for a domain can point to a new address later, and to an IPv6
 address as well. With `-ways` every way is reached there (but those
 through a CDN, and DNS ways); without it, the ways added from then on.
+
+An XHTTP way over TLS can offer HTTP/3 as well (`-http3`): it listens on
+its port over UDP too, and tells the browsers that ask over TCP so
+(`Alt-Svc`), as a site that offers HTTP/3 does. Links get a way over
+HTTP/3 beside the others; on Android, the app's Chrome network stack takes
+it over UDP where UDP gets through and over TCP where not. Open the port
+over UDP as well. Through a CDN, it is the CDN that is reached over
+HTTP/3. Apps and NovraPanel call the XHTTP ways by what they speak:
+HTTP/2, HTTP/3, and HTTP for the one without TLS.
 
 Through the running server's API, a change takes effect at once: a new way
 listens, a moved one moves, one turned off lets its port go, with no
@@ -484,8 +495,8 @@ what a panel can be built on.
 | `POST /api/users/batch` | many changes at once, the file written once: `{"add": [users as POST takes them], "change": [{"name", …as PATCH takes it}], "delete": ["NAME", …]}`, at most 20,000; each is made or turned down on its own, and said: `{"results": [{"op", "name", "ok", "error", "user"}]}`. NovraPanel sends its changes this way |
 | `GET /api/users/NAME/link` | the link (409 while the server has no way in) |
 | `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off` |
-| `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs"}`; on a free port of those usual for its type if no `port`; it serves at once |
-| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`) |
+| `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3"}`; on a free port of those usual for its type if no `port`; it serves at once |
+| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`, `http3`) |
 | `DELETE /api/inbounds/N` | take way N away |
 | `PUT /api/inbounds/N/certificate` | way N's certificate: `{"use": "files", "certificate", "key"}` (PEM, the chain after the certificate; kept in `own-certs/`), `{"use": "letsencrypt", "name", "email"}` (the way's name, or the machine's address, when no `name`; up to three minutes), or `{"use": "self"}`; `"all": true` for every way that takes one. The ways come back, each with its `cert`: `source`, `names`, `issuer`, `not_after`, `for` (what the apps check), `fits`, `trusted`, `fingerprint` |
 | `PUT /api/inbounds/order` | put the ways in another order: `{"order": [N, …]}`, every way's number once, the first first; the links list the ways in this order, and the apps try them from the first; nothing restarts |
