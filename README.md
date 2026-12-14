@@ -324,6 +324,9 @@ novra-server ways off 3              # and on, del
 novra-server ways check              # fails if a way cannot listen
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # change a way's settings
 novra-server ways add webrtc         # a WebRTC way, on UDP 7882 or another that is free
+novra-server ways add turn           # a TURN relay, on UDP and TCP 3478, for WebRTC ways
+novra-server ways relay 4 add own    # WebRTC way 4 reached through this server's TURN way too
+novra-server ways relay 4 add -cloudflare-key ID -cloudflare-token TOKEN   # and through Cloudflare's TURN
 novra-server ways set 3 -new-secret  # a new password for an SSH way (a WebRTC way: a new ICE name and password)
 novra-server ways address vpn.example.org -ways   # every way reached there
 ```
@@ -332,6 +335,22 @@ novra-server ways address vpn.example.org -ways   # every way reached there
 an address, for a domain can point to a new address later, and to an IPv6
 address as well. With `-ways` every way is reached there (but those
 through a CDN, and DNS ways); without it, the ways added from then on.
+
+A WebRTC way can also be reached through TURN relays, each a way of its
+own in the links beside the way straight to it: on a network that lets
+UDP to the server through, or does not, the relay carries it. A relay is
+this server's own TURN way (`ways add turn`, then `ways relay N add own`),
+another server's (`ways relay N add -urls turn:other.example:3478?transport=udp,turn:other.example:3478?transport=tcp -secret ITS-SECRET`,
+with this server's address in that TURN way's `-peers`), a TURN service by
+its URLs and credentials (`-urls ... -username U -credential C`; coturn's
+static-auth-secret goes as `-secret`), or Cloudflare's TURN (Realtime, 1,000
+GB a month free at the time of writing): a TURN key's id and its API token
+(`-cloudflare-key ID -cloudflare-token TOKEN`), with which the server asks
+Cloudflare for each user's credentials, lasting as long as the user. A
+TURN way relays only to this machine and to the addresses of `-peers`; its
+users' credentials are made from its secret, and `-new-secret` changes
+them all (give people their links again). Phones hand the relays to their
+WebView; other clients use their own TURN client, as Chrome's.
 
 An XHTTP way over TLS can offer HTTP/3 as well (`-http3`): it listens on
 its port over UDP too, and tells the browsers that ask over TCP so
@@ -505,8 +524,8 @@ what a panel can be built on.
 | `POST /api/users/batch` | many changes at once, the file written once: `{"add": [users as POST takes them], "change": [{"name", …as PATCH takes it}], "delete": ["NAME", …]}`, at most 20,000; each is made or turned down on its own, and said: `{"results": [{"op", "name", "ok", "error", "user"}]}`. NovraPanel sends its changes this way |
 | `GET /api/users/NAME/link` | the link (409 while the server has no way in) |
 | `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off` |
-| `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3"}`; on a free port of those usual for its type if no `port`; it serves at once |
-| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`, `http3`) |
+| `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays"}`; on a free port of those usual for its type if no `port`; it serves at once |
+| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`, `http3`, `peers`, `relays`) |
 | `DELETE /api/inbounds/N` | take way N away |
 | `PUT /api/inbounds/N/certificate` | way N's certificate: `{"use": "files", "certificate", "key"}` (PEM, the chain after the certificate; kept in `own-certs/`), `{"use": "letsencrypt", "name", "email"}` (the way's name, or the machine's address, when no `name`; up to three minutes), or `{"use": "self"}`; `"all": true` for every way that takes one. The ways come back, each with its `cert`: `source`, `names`, `issuer`, `not_after`, `for` (what the apps check), `fits`, `trusted`, `fingerprint` |
 | `PUT /api/inbounds/order` | put the ways in another order: `{"order": [N, …]}`, every way's number once, the first first; the links list the ways in this order, and the apps try them from the first; nothing restarts |

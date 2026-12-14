@@ -541,3 +541,48 @@ func TestWebRTCWay(t *testing.T) {
 		t.Errorf("a new name and password: %+v, then %+v", before, after)
 	}
 }
+
+// A TURN way, and a WebRTC way that goes through it, as ways relay adds
+// and takes away the relay.
+func TestTURNAndRelays(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.json")
+	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-no-tls", "-user", "hemn", "-api", "off", "-webrtc"); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	if status, out, stderr := execute("ways", "add", "turn", "-peers", "198.51.100.7", "-config", config); status != 0 || !strings.Contains(out, "Added turn on udp :3478, tcp :3478") {
+		t.Fatalf("ways add turn: %d %s %s", status, out, stderr)
+	}
+	f, _ := server.ReadFile(config)
+	if tu := f.Inbounds[1]; tu.Type != server.InboundTURN || tu.Address != "203.0.113.7:3478" || len(tu.Secret) != 32 || strings.Join(tu.Peers, ",") != "198.51.100.7" {
+		t.Errorf("turn: %+v", tu)
+	}
+	for _, args := range [][]string{
+		{"ways", "relay", "1", "add", "own"},
+		{"ways", "relay", "1", "add", "-urls", "turn:relay.example:3478?transport=udp", "-username", "u", "-credential", "c"},
+		{"ways", "relay", "1", "add", "-cloudflare-key", "k", "-cloudflare-token", "t"},
+		{"ways", "relay", "1", "del", "3"},
+	} {
+		if status, out, stderr := execute(append(args, "-config", config)...); status != 0 {
+			t.Fatalf("%v: %d %s %s", args, status, out, stderr)
+		}
+	}
+	status, out, _ := execute("ways", "relay", "1", "-config", config)
+	if status != 0 || !strings.Contains(out, "1  this server's own TURN way") || !strings.Contains(out, "2  turn:relay.example:3478?transport=udp (as u)") || strings.Contains(out, "Cloudflare") {
+		t.Errorf("ways relay 1: %d %s", status, out)
+	}
+	s, err := server.Open(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	link, err := s.UserLink("hemn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := sessionsOf(t, link); names != "webrtc webrtc webrtc" {
+		t.Errorf("the link's ways: %s", names)
+	}
+	if status, _, stderr := execute("ways", "relay", "2", "add", "own", "-config", config); status == 0 || !strings.Contains(stderr, "relays are for WebRTC ways") {
+		t.Errorf("a relay for a TURN way: %d %s", status, stderr)
+	}
+}

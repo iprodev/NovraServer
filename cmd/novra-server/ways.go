@@ -120,8 +120,12 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	config := flags.String("config", server.DefaultFile, "")
 	var spec server.WaySpec
 	var obfs, plain, h3, allWays *bool
+	var peers *string
 	var edit wayEdit
+	var relay relayFlags
 	switch sub {
+	case "relay":
+		relay.flags(flags)
 	case "set":
 		edit.flags(flags)
 	case "address":
@@ -133,6 +137,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		flags.StringVar(&spec.Host, "host", "", "")
 		flags.StringVar(&spec.Zone, "zone", "", "")
 		flags.StringVar(&spec.Ports, "ports", "", "")
+		peers = flags.String("peers", "", "")
 		obfs = flags.Bool("obfs", false, "")
 		plain = flags.Bool("plain", false, "")
 		h3 = flags.Bool("http3", false, "")
@@ -151,8 +156,10 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		err = cli.Parse(flags, namesFirst(args, 1), 1, 1, "TYPE")
 	case "address":
 		err = cli.Parse(flags, namesFirst(args, 1), 0, 1, "[ADDRESS]")
+	case "relay":
+		err = cli.Parse(flags, namesFirst(args, 3), 1, 3, "N [add [own] | del I]")
 	default:
-		return cli.Bad("there is no command ways %s (want list, add, set, port, on, off, del, check or address)", sub)
+		return cli.Bad("there is no command ways %s (want list, add, set, port, on, off, del, check, address or relay)", sub)
 	}
 	if err != nil {
 		return err
@@ -201,6 +208,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	case "add":
 		spec.Type = strings.ToLower(flags.Arg(0))
 		spec.Obfs, spec.Plain, spec.HTTP3 = *obfs, *plain, *h3
+		spec.Peers = splitList(*peers)
 		if !slices.Contains(server.WayTypes, spec.Type) {
 			return cli.Bad("a way to add is %s", strings.Join(server.WayTypes, ", "))
 		}
@@ -213,6 +221,9 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		}
 		if v.Type == server.InboundCDN || v.Type == server.InboundXHTTP && v.Host != "" {
 			_, err = fmt.Fprintln(stdout, cdnSteps(v))
+		}
+		if v.Type == server.InboundTURN {
+			_, err = fmt.Fprintln(stdout, "A WebRTC way goes through it once it names it: novra-server ways relay N add own (N, the WebRTC way's number).")
 		}
 		return err
 	case "address":
@@ -242,6 +253,8 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		return err
 	}
 	switch sub {
+	case "relay":
+		return relayCmd(ctx, w, n, flags, relay, stdout, done)
 	case "set":
 		req, err := edit.request(flags)
 		if err != nil {
@@ -295,6 +308,9 @@ func printWays(w io.Writer, views []server.WayView) error {
 		if v.HTTP3 {
 			reach += " (and HTTP/3)"
 		}
+		if len(v.Relays) > 0 {
+			reach += fmt.Sprintf(" (and through %d relays)", len(v.Relays))
+		}
 		state := v.State
 		if v.Disabled {
 			state = "off"
@@ -340,7 +356,7 @@ type wayEdit struct {
 }
 
 // The settings of a way ways set changes, by flag.
-var wayStrings = []string{"address", "name", "host", "path", "mode", "target", "server-names", "decoy", "fingerprint", "forms", "zone", "resolvers", "record", "ports", "ssh-user", "banner"}
+var wayStrings = []string{"address", "name", "host", "path", "mode", "target", "server-names", "decoy", "fingerprint", "forms", "zone", "resolvers", "record", "ports", "ssh-user", "banner", "peers"}
 
 func (e *wayEdit) flags(fs *flag.FlagSet) {
 	e.strings = map[string]*string{}
@@ -380,7 +396,7 @@ func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
 	req.Address, req.Name, req.Host, req.Path, req.Mode = str("address"), str("name"), str("host"), str("path"), str("mode")
 	req.Target, req.Decoy, req.Fingerprint, req.Zone = str("target"), str("decoy"), str("fingerprint"), str("zone")
 	req.Record, req.Ports, req.SSHUser, req.Banner = str("record"), str("ports"), str("ssh-user"), str("banner")
-	req.ServerNames, req.Forms, req.Resolvers = list("server-names"), list("forms"), list("resolvers")
+	req.ServerNames, req.Forms, req.Resolvers, req.Peers = list("server-names"), list("forms"), list("resolvers"), list("peers")
 	if given["stealth"] {
 		req.Stealth = e.stealth
 	}
@@ -430,4 +446,88 @@ func cdnSteps(v server.WayView) string {
 	}
 	b.WriteString(".")
 	return b.String()
+}
+
+// splitList reads a list given as "a,b", nil if empty.
+func splitList(s string) []string {
+	var out []string
+	for _, x := range strings.Split(s, ",") {
+		if x = strings.TrimSpace(x); x != "" {
+			out = append(out, x)
+		}
+	}
+	return out
+}
+
+// relayFlags are what ways relay N add takes.
+type relayFlags struct {
+	urls, username, credential, secret, cfKey, cfToken *string
+}
+
+func (r *relayFlags) flags(fs *flag.FlagSet) {
+	r.urls = fs.String("urls", "", "")
+	r.username = fs.String("username", "", "")
+	r.credential = fs.String("credential", "", "")
+	r.secret = fs.String("secret", "", "")
+	r.cfKey = fs.String("cloudflare-key", "", "")
+	r.cfToken = fs.String("cloudflare-token", "", "")
+}
+
+// relayCmd lists, adds and removes the relays of WebRTC way n.
+func relayCmd(ctx context.Context, w ways, n int, flags *flag.FlagSet, rf relayFlags, stdout io.Writer, done func(string) error) error {
+	views, err := w.list(ctx)
+	if err != nil {
+		return err
+	}
+	v := views[n-1]
+	if v.Type != server.InboundWebRTC {
+		return cli.Bad("way %d is %s: relays are for WebRTC ways", n, v.Type)
+	}
+	relays := v.Relays
+	switch flags.Arg(1) {
+	case "":
+		if len(relays) == 0 {
+			_, err := fmt.Fprintf(stdout, "Way %d has no relay: novra-server ways relay %d add own (or -urls, or -cloudflare-key).\n", n, n)
+			return err
+		}
+		for i, r := range relays {
+			fmt.Fprintf(stdout, "%d  %s\n", i+1, relayLine(r))
+		}
+		return nil
+	case "add":
+		r := server.Relay{Own: flags.Arg(2) == "own", URLs: splitList(*rf.urls), Username: *rf.username, Credential: *rf.credential,
+			Secret: *rf.secret, CloudflareKey: *rf.cfKey, CloudflareToken: *rf.cfToken}
+		if flags.Arg(2) != "" && flags.Arg(2) != "own" {
+			return cli.Bad("ways relay N add own, or add with -urls, or with -cloudflare-key and -cloudflare-token")
+		}
+		relays = append(relays, r)
+	case "del":
+		i, err := strconv.Atoi(flags.Arg(2))
+		if err != nil || i < 1 || i > len(relays) {
+			return cli.Bad("there is no relay %q of way %d (novra-server ways relay %d lists them)", flags.Arg(2), n, n)
+		}
+		relays = append(relays[:i-1:i-1], relays[i:]...)
+	default:
+		return cli.Bad("ways relay N, ways relay N add, or ways relay N del I")
+	}
+	if relays == nil {
+		relays = []server.Relay{}
+	}
+	if _, err := w.change(ctx, n, server.ChangeWayRequest{Relays: &relays}); err != nil {
+		return err
+	}
+	return done(fmt.Sprintf("Way %d, webrtc, has %d relays.", n, len(relays)))
+}
+
+// relayLine says what a relay is, its secrets left out.
+func relayLine(r server.Relay) string {
+	switch {
+	case r.Own:
+		return "this server's own TURN way"
+	case r.CloudflareKey != "":
+		return "Cloudflare's TURN, key " + r.CloudflareKey
+	case r.Secret != "":
+		return strings.Join(r.URLs, " ") + " (credentials made with its secret)"
+	}
+	return strings.Join(r.URLs, " ") + " (as " + r.Username + ")"
 }

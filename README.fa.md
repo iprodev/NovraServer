@@ -334,6 +334,9 @@ novra-server ways off 3              # و on و del
 novra-server ways check              # اگر راهی نتواند گوش بدهد خطا می‌دهد
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # تغییر تنظیمات یک راه
 novra-server ways add webrtc         # راه WebRTC، روی UDP ۷۸۸۲ یا پورت آزاد دیگری
+novra-server ways add turn           # رله‌ی TURN، روی UDP و TCP ۳۴۷۸، برای راه‌های WebRTC
+novra-server ways relay 4 add own    # راه WebRTC شماره‌ی ۴ از راه رله‌ی TURN همین سرور هم
+novra-server ways relay 4 add -cloudflare-key ID -cloudflare-token TOKEN   # و از راه TURN کلادفلر
 novra-server ways set 3 -new-secret  # رمز تازه برای راه SSH (برای راه WebRTC: نام و رمز ICE تازه)
 novra-server ways address vpn.example.org -ways   # همه‌ی راه‌ها از آنجا
 ```
@@ -345,6 +348,19 @@ novra-server ways address vpn.example.org -ways   # همه‌ی راه‌ها ا
 اگر سرور در حال اجرا نباشد، فایل عوض می‌شود و سرور وقتی راه بیفتد یا reload شود آن را
 می‌گیرد. پورت هر راه در لینک‌هاست، پس بعد از تغییر لینک مردم را دوباره بدهید
 (`novra-server user show NAME -qr`).
+
+به راه WebRTC از راه رله‌های TURN هم می‌شود رسید؛ هر رله در لینک‌ها راهی جداست کنار راه
+مستقیم. چه شبکه UDP به سرور را رد کند چه نکند، رله آن را می‌رساند. رله یکی از این‌هاست: راه
+TURN همین سرور (`ways add turn` و بعد `ways relay N add own`)، راه TURN سرور دیگری (`ways
+relay N add -urls turn:other.example:3478?transport=udp,turn:other.example:3478?transport=tcp
+-secret رمزش`، با آدرس این سرور در `-peers` آن راه TURN)، یک سرویس TURN با URLها و
+اعتبارنامه‌اش (`-urls ... -username U -credential C`؛ static-auth-secret در coturn با
+`-secret`)، یا TURN کلادفلر (Realtime، در زمان نوشتن ماهی ۱۰۰۰ گیگابایت رایگان): شناسه‌ی یک
+TURN key و API token آن (`-cloudflare-key ID -cloudflare-token TOKEN`) که سرور با آن برای هر
+کاربر از کلادفلر اعتبارنامه می‌گیرد، به اندازه‌ی عمر خود کاربر. راه TURN فقط به همین ماشین و
+آدرس‌های `-peers` رله می‌کند؛ اعتبارنامه‌ی کاربرانش از رمز آن ساخته می‌شود و `-new-secret` همه
+را عوض می‌کند (لینک‌ها را دوباره بدهید). گوشی‌ها رله‌ها را به WebView خود می‌دهند؛ کلاینت‌های
+دیگر با کلاینت TURN خودشان، مثل Chrome.
 
 راه XHTTP روی TLS می‌تواند HTTP/3 هم بدهد (`-http3`): روی همان پورت با UDP هم گوش می‌دهد
 و به مرورگرهایی که با TCP می‌پرسند این را می‌گوید (`Alt-Svc`)، مثل سایتی که HTTP/3 دارد.
@@ -497,8 +513,8 @@ JSON روی HTTP، روی آدرسی که در `api` است (loopback ماشین
 | `DELETE /api/users/NAME` | پاک کردن مشتری |
 | `GET /api/users/NAME/link` | لینک (تا سرور راه ورودی ندارد، 409) |
 | `GET /api/inbounds` | راه‌های ورود، شماره‌دار از ۱، با حال هر کدام: `state` یکی از `serving`، `failed` (با `error`) یا `off` |
-| `POST /api/inbounds` | افزودن راه: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3"}`؛ اگر `port` نباشد روی پورت آزادی از پورت‌های معمول آن نوع؛ همان لحظه کار می‌کند |
-| `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `ports`، `obfs`، `ssh_user`، `banner`، `new_secret`، `http3`) |
+| `POST /api/inbounds` | افزودن راه: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays"}`؛ اگر `port` نباشد روی پورت آزادی از پورت‌های معمول آن نوع؛ همان لحظه کار می‌کند |
+| `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `ports`، `obfs`، `ssh_user`، `banner`، `new_secret`، `http3`، `peers`، `relays`) |
 | `DELETE /api/inbounds/N` | برداشتن راه N |
 | `PUT /api/inbounds/N/certificate` | گواهی راه N: `{"use": "files", "certificate", "key"}` (PEM، زنجیره بعد از گواهی؛ در `own-certs/` نگه داشته می‌شود)، `{"use": "letsencrypt", "name", "email"}` (بی `name`، نام راه یا آدرس ماشین؛ تا سه دقیقه)، یا `{"use": "self"}`؛ با `"all": true` برای همه‌ی راه‌هایی که گواهی می‌گیرند. راه‌ها برمی‌گردند، هر کدام با `cert`: `source`، `names`، `issuer`، `not_after`، `for` (آنچه اپ می‌سنجد)، `fits`، `trusted`، `fingerprint` |
 | `PUT /api/address` | جایی که کلاینت‌ها به ماشین می‌رسند: `{"address", "ways"}`؛ با `ways` همه‌ی راه‌ها به آنجا می‌روند |

@@ -133,14 +133,16 @@ const usage = `usage:
       where the management API listens; -listen moves it, as where something
       else has taken its port. Restart the server after a change
   novra-server ways [list] | port N PORT | off N | on N | del N | check
-  novra-server ways add tls|reality|xhttp|quic|webrtc|ssh|cdn|dns [-port PORT] [-target SITE]
+  novra-server ways add tls|reality|xhttp|quic|webrtc|ssh|cdn|dns|turn [-port PORT] [-target SITE]
                     [-ssh-user NAME] [-host NAME] [-zone ZONE] [-ports A-B] [-obfs] [-plain]
-                    [-http3]
+                    [-http3] [-peers A,B]
   novra-server ways set N [-address HOST[:PORT]] [-name NAME] [-host NAME] [-path PATH]
                     [-mode M] [-target SITE] [-server-names A,B] [-decoy HOST:PORT]
                     [-fingerprint F] [-forms whole,pieces,sni] [-zone Z] [-resolvers A,B]
                     [-record R] [-stealth] [-ports A-B] [-obfs | -no-obfs] [-ssh-user U]
-                    [-banner B] [-new-secret] [-http3 | -no-http3]
+                    [-banner B] [-new-secret] [-http3 | -no-http3] [-peers A,B]
+  novra-server ways relay N [add own | add -urls U,U (-username U -credential C | -secret S)
+                    | add -cloudflare-key K -cloudflare-token T | del I]
   novra-server ways address [HOST [-ways]]
       the ways in, numbered as list shows them, with how each fares; a new
       one on a free port. Through the running server where it answers, and
@@ -151,6 +153,14 @@ const usage = `usage:
       add webrtc: a WebRTC data channel, as to a media server, on UDP (open
       it); phones use their own browser's WebRTC. -new-secret gives a way
       a new SSH password, or a WebRTC way a new ICE name and password.
+      add turn: a TURN relay on UDP and TCP 3478 (open both), for WebRTC
+      ways: this server's, and other servers' whose addresses -peers gives.
+      relay: the relays a WebRTC way is also reached through, each a way
+      of its own in the links: this server's TURN way (own); another TURN
+      server by its URLs and credentials, or the secret users' credentials
+      are made with (another Novra server's TURN way, coturn's
+      static-auth-secret); or Cloudflare's TURN, by a TURN key's id and
+      API token (each user's credentials are asked of Cloudflare).
       set changes a way's settings ("" takes one back to its default).
       address: where clients reach this machine (a name, which may point
       to IPv4 and IPv6 both, or an address), for the ways added later, and
