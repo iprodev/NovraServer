@@ -134,9 +134,9 @@ jobs:
           servers=$(count 'novra-server-*')
           all=$(count '*')
           echo "novra-server: $servers, files: $all"
-          if [ "$servers" != 10 ] || [ "$all" != 10 ]; then
+          if [ "$servers" != 9 ] || [ "$all" != 9 ]; then
             ls -l
-            echo "a release has novra-server for 10 kinds of machine" >&2
+            echo "a release has novra-server for 9 kinds of machine (Linux, Windows and macOS)" >&2
             exit 1
           fi
           # The programs came through an artifact, which keeps no modes.
