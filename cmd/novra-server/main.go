@@ -77,7 +77,8 @@ const usage = `usage:
                     [-cdn-host NAME [-cdn-path PATH] [-cdn-listen ADDR] [-cdn-address HOST:PORT] [-cdn-tls]]
                     [-quic [-quic-listen ADDR] [-quic-ports FIRST-LAST] [-quic-obfs]]
                     [-xhttp [-xhttp-listen ADDR] [-xhttp-path PATH] [-xhttp-host NAME] [-xhttp-mode packet-up|stream-up]]
-                    [-ssh [-ssh-listen ADDR] [-ssh-user NAME]] [-forms whole,pieces,sni]
+                    [-ssh [-ssh-listen ADDR] [-ssh-user NAME]] [-webrtc [-webrtc-listen ADDR]]
+                    [-forms whole,pieces,sni]
                     [-certificate FILE -certificate-key FILE]
                     [-user NAME] [-keyless] [-key FILE] [-api ADDR|off] [-qr]
       write a first configuration: the server's key, a certificate of its
@@ -91,7 +92,9 @@ const usage = `usage:
       443, also on the ports -quic-ports, its packets scrambled with a
       password made at random with -quic-obfs; XHTTP, over HTTP/2 on :2053
       (on :8080 in plain HTTP behind a CDN for -xhttp-host); SSH, a real SSH
-      handshake that greets as OpenSSH does, on :2222. Each way over TLS is
+      handshake that greets as OpenSSH does, on :2222; WebRTC, a data channel
+      to a server that answers as a media server does, on UDP 7882. Each way
+      over TLS is
       offered in the forms of -forms (all three if not given): the
       handshake whole, in pieces, and in tiny pieces over the name.
       -certificate and -certificate-key: a certificate from files (one from
@@ -130,7 +133,7 @@ const usage = `usage:
       where the management API listens; -listen moves it, as where something
       else has taken its port. Restart the server after a change
   novra-server ways [list] | port N PORT | off N | on N | del N | check
-  novra-server ways add tls|reality|xhttp|quic|ssh|cdn|dns [-port PORT] [-target SITE]
+  novra-server ways add tls|reality|xhttp|quic|webrtc|ssh|cdn|dns [-port PORT] [-target SITE]
                     [-ssh-user NAME] [-host NAME] [-zone ZONE] [-ports A-B] [-obfs] [-plain]
                     [-http3]
   novra-server ways set N [-address HOST[:PORT]] [-name NAME] [-host NAME] [-path PATH]
@@ -145,6 +148,9 @@ const usage = `usage:
       add xhttp -plain: plain web requests, without TLS (on port 80 if free;
       what they carry is still sealed). -http3: over HTTP/3 as well, QUIC
       on the same port over UDP (open it too), as sites that offer it.
+      add webrtc: a WebRTC data channel, as to a media server, on UDP (open
+      it); phones use their own browser's WebRTC. -new-secret gives a way
+      a new SSH password, or a WebRTC way a new ICE name and password.
       set changes a way's settings ("" takes one back to its default).
       address: where clients reach this machine (a name, which may point
       to IPv4 and IPv6 both, or an address), for the ways added later, and

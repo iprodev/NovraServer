@@ -16,7 +16,7 @@
 #
 #   curl -fsSL https://github.com/iprodev/NovraServer/releases/latest/download/install.sh | sudo sh
 #
-# The ways in are then tls, xhttp, ssh and quic, each on a port nothing
+# The ways in are then tls, xhttp, ssh, quic and webrtc, each on a port nothing
 # else on the machine has (a website or another server already here is left
 # alone), with a first user whose link it prints. -join hands the server to
 # a NovraPanel, by the line the panel's Add server gives. What it needs and
@@ -130,6 +130,8 @@ certificates, the panel and the service. As root:
                     another that is free)
   -ssh              a way in that is a real SSH connection to the censor's
                     eyes (TCP port 2222, or another that is free)
+  -webrtc           a way in that is a WebRTC data channel, as to a media
+                    server (UDP port 7882, or another that is free)
   -yes              ask nothing, at a terminal too
   -panel PORT       let NovraPanel manage this server: its management API
                     over HTTPS on TCP port PORT (8090, say), and a line to
@@ -632,6 +634,7 @@ main() {
 	panel=
 	xhttp=
 	ssh=
+	webrtc=
 	le=
 	webroot=
 	email=
@@ -707,6 +710,10 @@ main() {
 			ssh=yes
 			shift
 			;;
+		-webrtc)
+			webrtc=yes
+			shift
+			;;
 		-yes)
 			yes=yes
 			shift
@@ -762,7 +769,7 @@ main() {
 	# shapes the server: questions, each with an answer that Enter takes.
 	asking=
 	if [ -z "$removing$yes" ] && { [ -t 0 ] || [ -n "$advanced" ]; } && [ "$(id -u)" = 0 ] && [ "$(uname -s)" = Linux ] &&
-		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$panel$extra$bare$join$here$ownfile$ownkey" ] && [ -n "$tls" ] &&
+		[ -z "$zone$name$acme$le$listen$tlslisten$reality$cdn$quic$xhttp$ssh$webrtc$panel$extra$bare$join$here$ownfile$ownkey" ] && [ -n "$tls" ] &&
 		(: < /dev/tty) 2> /dev/null; then
 		asking=yes
 	fi
@@ -878,14 +885,16 @@ main() {
 			fi
 			say
 			say "Ways in: tls, xhttp (HTTP/2), ssh (looks like SSH), quic (UDP),"
-			say "reality (looks like a real site), cdn (through Cloudflare), dns (over DNS)."
-			ask "Which, with spaces" "tls xhttp ssh quic"
+			say "webrtc (looks like a video call), reality (looks like a real site),"
+			say "cdn (through Cloudflare), dns (over DNS)."
+			ask "Which, with spaces" "tls xhttp ssh quic webrtc"
 			tls=
 			for way in $answer; do
 				case "$way" in
 				tls) tls=yes ;;
 				xhttp) xhttp=yes ;;
 				ssh) ssh=yes ;;
+				webrtc) webrtc=yes ;;
 				quic) quic=yes ;;
 				reality)
 					ask "The real site reality looks like" www.microsoft.com
@@ -971,12 +980,12 @@ main() {
 		first=
 	fi
 	# Nothing said of the ways in, the first time: the usual ones.
-	if [ -z "$advanced$bare$removing" ] && [ ! -e "$CONFIG" ] && [ -n "$tls" ] && [ -z "$zone$reality$cdn$quic$xhttp$ssh" ]; then
-		xhttp=yes ssh=yes quic=yes
+	if [ -z "$advanced$bare$removing" ] && [ ! -e "$CONFIG" ] && [ -n "$tls" ] && [ -z "$zone$reality$cdn$quic$xhttp$ssh$webrtc" ]; then
+		xhttp=yes ssh=yes quic=yes webrtc=yes
 	fi
 	[ -n "$removing" ] || [ -z "$purging" ] || fail "-purge goes with -uninstall"
 	if [ -n "$bare" ] && [ -z "$removing" ]; then
-		if [ -n "$zone$reality$cdn$quic$xhttp$ssh$acme$le$listen$tlslisten$resolvers" ]; then
+		if [ -n "$zone$reality$cdn$quic$xhttp$ssh$webrtc$acme$le$listen$tlslisten$resolvers" ]; then
 			fail "-bare makes a server with no way in: add its ways in NovraPanel, not here"
 		fi
 		[ -z "$userset" ] || fail "-bare makes a server with no user: add the users in NovraPanel"
@@ -984,7 +993,7 @@ main() {
 		tls=
 	fi
 	if [ -z "$removing$bare" ]; then
-		[ -n "$tls$zone$reality$cdn$quic$xhttp$ssh" ] || fail "with -no-tls a server needs another way in: -zone, -reality, -cdn, -quic, -xhttp or -ssh (-help says more)"
+		[ -n "$tls$zone$reality$cdn$quic$xhttp$ssh$webrtc" ] || fail "with -no-tls a server needs another way in: -zone, -reality, -cdn, -quic, -xhttp, -ssh or -webrtc (-help says more)"
 		[ -z "$acme" ] || [ -n "$name" ] || fail "-acme needs -name, the name Let's Encrypt is to check"
 		[ -z "$acme" ] || [ -z "$le" ] || fail "-acme or -le, not both"
 		[ -n "$le" ] || [ -z "$webroot$email" ] || fail "-webroot and -email go with -le"
@@ -1080,7 +1089,7 @@ main() {
 				fail "a resolver of this machine has port 53 on loopback, and the machine's own address could not be found; give the address to answer on with -listen"
 			fi
 		fi
-		if [ -n "$tls$reality$quic$xhttp$ssh$bare" ] && [ -z "$name" ] && [ -z "$address" ]; then
+		if [ -n "$tls$reality$quic$xhttp$ssh$webrtc$bare" ] && [ -z "$name" ] && [ -z "$address" ]; then
 			fail "this machine's address could not be found, which the links need; give the server's name with -name"
 		fi
 		# Each way on its port where nothing has it, and on another, free,
@@ -1130,6 +1139,11 @@ main() {
 		if [ -n "$ssh" ]; then
 			freeport t 2222 22222 2022
 			sshlisten=:$port
+		fi
+		webrtclisten=
+		if [ -n "$webrtc" ]; then
+			freeport u 7882 10000 50000
+			webrtclisten=:$port
 		fi
 		# The management API, on the loopback.
 		freeport t 8090 8091 8092 8093 8094
@@ -1257,6 +1271,7 @@ main() {
 		[ -z "$cdn" ] || set -- "$@" -cdn-host "$cdn" -cdn-listen "$cdnlisten"
 		[ -z "$xhttp" ] || set -- "$@" -xhttp -xhttp-listen "$xhttplisten"
 		[ -z "$ssh" ] || set -- "$@" -ssh -ssh-listen "$sshlisten"
+		[ -z "$webrtc" ] || set -- "$@" -webrtc -webrtc-listen "$webrtclisten"
 		if [ -n "$quic" ]; then
 			set -- "$@" -quic -quic-listen "$quiclisten"
 			[ -z "$quicports" ] || set -- "$@" -quic-ports "$quicports"
@@ -1269,7 +1284,7 @@ main() {
 			fail "the configuration could not be written (what novra-server said is above)"
 		}
 		made=yes
-	elif [ -z "$join$here" ] && { [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra$reality$cdn$quic$xhttp$ssh$bare" ] || [ -z "$tls" ] || [ "$first" != user1 ]; }; then
+	elif [ -z "$join$here" ] && { [ -n "$zone$name$acme$listen$tlslisten$resolvers$extra$reality$cdn$quic$xhttp$ssh$webrtc$bare" ] || [ -z "$tls" ] || [ "$first" != user1 ]; }; then
 		say "The configuration $CONFIG is kept; what shapes it is used the first time only."
 		[ -z "$bare" ] || say "To start from nothing, for the panel: install.sh -uninstall -purge, and then this again."
 	fi
@@ -1470,6 +1485,7 @@ EOF
 	quicat=$(awk '/"type": "quic"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
 	xhttpat=$(awk '/"type": "xhttp"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
 	sshat=$(awk '/"type": "ssh"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
+	webrtcat=$(awk '/"type": "webrtc"/ { d = 1 } d && /"listen"/ { gsub(/[",]/, ""); print $2; exit }' "$CONFIG")
 	quichop=$(sed -n 's/^ *"ports": "\([^"]*\)".*/\1/p' "$CONFIG" | head -n 1)
 	cdnhost=$(sed -n 's/^ *"host": "\([^"]*\)".*/\1/p' "$CONFIG" | head -n 1)
 	grep -q '"type": "reality"' "$CONFIG" && realityat=${realityat:-:443}
@@ -1477,6 +1493,7 @@ EOF
 	grep -q '"type": "quic"' "$CONFIG" && quicat=${quicat:-:443}
 	grep -q '"type": "xhttp"' "$CONFIG" && xhttpat=${xhttpat:-:443}
 	grep -q '"type": "ssh"' "$CONFIG" && sshat=${sshat:-:22}
+	grep -q '"type": "webrtc"' "$CONFIG" && webrtcat=${webrtcat:-:7882}
 
 	# The zone's name server is a name beside the zone, not inside it.
 	ns=
@@ -1510,6 +1527,7 @@ EOF
 	[ -z "$quicat" ] || say "It answers QUIC on UDP $quicat${quichop:+ and on UDP $quichop}."
 	[ -z "$xhttpat" ] || say "It answers XHTTP on $xhttpat."
 	[ -z "$sshat" ] || say "It answers SSH on $sshat."
+	[ -z "$webrtcat" ] || say "It answers WebRTC on UDP $webrtcat."
 	[ -z "$dnsat" ] || say "It answers DNS for the zone $zone on $dnsat."
 	say
 	say "What is left to do:"
@@ -1521,6 +1539,7 @@ EOF
 	[ -z "$quicat" ] || ports="${ports:+$ports, }UDP port ${quicat##*:}${quichop:+ and UDP ports $quichop}"
 	[ -z "$xhttpat" ] || ports="${ports:+$ports, }TCP port ${xhttpat##*:}"
 	[ -z "$sshat" ] || ports="${ports:+$ports, }TCP port ${sshat##*:}"
+	[ -z "$webrtcat" ] || ports="${ports:+$ports, }UDP port ${webrtcat##*:}"
 	[ -z "$le" ] || [ -n "$webroot" ] || ports="${ports:+$ports, }TCP port 80 (for Let's Encrypt)"
 	[ -z "$panel" ] || ports="${ports:+$ports, }TCP port $panel (for the panel alone, if you can)"
 	[ -z "$dnsat" ] || ports="${ports:+$ports, and }port 53 for UDP and for TCP"
@@ -1535,6 +1554,7 @@ EOF
 		[ -z "$quichop" ] || say "     ufw allow $(printf %s "$quichop" | tr - :)/udp"
 		[ -z "$xhttpat" ] || say "     ufw allow ${xhttpat##*:}/tcp"
 		[ -z "$sshat" ] || say "     ufw allow ${sshat##*:}/tcp"
+		[ -z "$webrtcat" ] || say "     ufw allow ${webrtcat##*:}/udp"
 		[ -z "$le" ] || [ -n "$webroot" ] || say "     ufw allow 80/tcp"
 		[ -z "$panel" ] || say "     ufw allow $panel/tcp"
 		[ -z "$dnsat" ] || say "     ufw allow 53"
@@ -1547,6 +1567,7 @@ EOF
 		[ -z "$quichop" ] || say "     firewall-cmd --permanent --add-port=$quichop/udp"
 		[ -z "$xhttpat" ] || say "     firewall-cmd --permanent --add-port=${xhttpat##*:}/tcp"
 		[ -z "$sshat" ] || say "     firewall-cmd --permanent --add-port=${sshat##*:}/tcp"
+		[ -z "$webrtcat" ] || say "     firewall-cmd --permanent --add-port=${webrtcat##*:}/udp"
 		[ -z "$le" ] || [ -n "$webroot" ] || say "     firewall-cmd --permanent --add-port=80/tcp"
 		[ -z "$panel" ] || say "     firewall-cmd --permanent --add-port=$panel/tcp"
 		[ -z "$dnsat" ] || say "     firewall-cmd --permanent --add-service=dns"

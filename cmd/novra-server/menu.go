@@ -206,7 +206,7 @@ func (m *menu) users() {
 
 func (m *menu) ways() {
 	for !m.done {
-		switch m.choose("Ways in", []string{"List them, with their ports", "Change a way's port", "Add a way (tls, reality, xhttp, quic, ssh, cdn, dns)", "Turn a way off or on", "Remove a way", "Where clients reach this server (a domain, or an address)"}) {
+		switch m.choose("Ways in", []string{"List them, with their ports", "Change a way's port", "Add a way (tls, reality, xhttp, quic, webrtc, ssh, cdn, dns)", "Turn a way off or on", "Remove a way", "Where clients reach this server (a domain, or an address)"}) {
 		case "1":
 			m.do("ways", "list")
 		case "2":
@@ -218,7 +218,7 @@ func (m *menu) ways() {
 				m.offerReload()
 			}
 		case "3":
-			kind := m.ask("Which (tls, reality, xhttp, quic, ssh, cdn, dns)", "xhttp")
+			kind := m.ask("Which (tls, reality, xhttp, quic, webrtc, ssh, cdn, dns)", "xhttp")
 			args := []string{"ways", "add", kind}
 			switch kind {
 			case server.InboundReality:

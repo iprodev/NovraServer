@@ -1083,7 +1083,7 @@ func TestInstaller(t *testing.T) {
 		t.Fatalf("installing for a panel: %v\n%s\n%s", err, out, complaints)
 	}
 	t.Logf("\n%s", out)
-	has("the installer, handed to a panel", out, "This server is in the panel now, as", "Add its customers in the panel", "It answers TLS", "It answers XHTTP", "It answers SSH", "It answers QUIC")
+	has("the installer, handed to a panel", out, "This server is in the panel now, as", "Add its customers in the panel", "It answers TLS", "It answers XHTTP", "It answers SSH", "It answers QUIC", "It answers WebRTC on UDP :7882.")
 	if strings.Contains(out, "this link") || joinedAs == "" || carol["link"] == nil {
 		t.Fatalf("handed to a panel: joined as %q, carol %v:\n%s", joinedAs, carol, out)
 	}

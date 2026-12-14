@@ -57,7 +57,7 @@ address as the world reaches it (found by itself, also behind a cloud's
 NAT), the server's domain name if one points to it, the certificate of the
 ways over TLS (1. Let's Encrypt for the domain name, 2. Let's Encrypt for
 the IP address, 3. your own certificate files, 4. its own, the default, which
-the links carry the key of), the ways in (tls xhttp ssh quic), the first
+the links carry the key of), the ways in (tls xhttp ssh quic webrtc), the first
 user (`user1`), and whether NovraPanel is to manage it. On a server installed
 before it asks whether to bring it up to date, set it up again, or remove
 it. What the machine lacks (curl, iproute2, useradd) it installs with the
@@ -65,7 +65,7 @@ machine's own package manager; the server runs as a service of systemd, or
 of OpenRC on Alpine.
 
 Piped into a shell it asks nothing and takes those answers: ways in over
-TLS, XHTTP, SSH and QUIC, each on its usual port or another that is free,
+TLS, XHTTP, SSH, QUIC and WebRTC, each on its usual port or another that is free,
 and a first user, `user1`, whose link and QR code it prints:
 
 ```sh
@@ -176,6 +176,7 @@ again every 30 seconds.
 | `-quic-obfs`      | the QUIC way's packets scrambled with a password the link carries   |
 | `-xhttp`          | a way in over HTTP/2, as Xray's XHTTP, on TCP port 2053 (or another that is free) |
 | `-ssh`            | a way in that is a real SSH connection, as a censor sees it, on TCP port 2222 (or another that is free) |
+| `-webrtc`         | a way in that is a WebRTC data channel, as to a media server in a video call, on UDP port 7882 (or another that is free) |
 | `-yes`            | ask nothing, at a terminal too                                       |
 | `-advanced`       | ask, where stdin is not a terminal (`curl ... \| sudo sh -s -- -advanced`) |
 | `-panel PORT`     | the management API over HTTPS on TCP port PORT, for [NovraPanel](#novrapanel); prints the line to give the panel |
@@ -210,7 +211,15 @@ long download and uploads beside it, as XHTTP does, which looks like a web
 application to whoever watches. With `-ssh`, the client makes a real SSH
 connection, greeted as OpenSSH greets, with the server's host key in the
 link; the session goes in an SSH channel, so a censor sees SSH, as it does
-with GOST's SSH way.
+with GOST's SSH way. With `-webrtc`, the server answers on one UDP port as
+a media server does in a video call (as LiveKit's): ICE, DTLS and a data
+channel, which carries the session. The link holds what a browser learns
+from an offer and an answer, so there is no signaling: the server's ICE
+name and password and its certificate's fingerprint (`webrtc.pem`, beside
+the configuration). It answers nothing without the password. On Android
+the app opens the channel with its own browser's WebRTC (its WebView), so
+every packet is Chrome's; elsewhere the client sets it up as Chrome does.
+Open the UDP port.
 
 An XHTTP way can also go without TLS: `novra-server ways add xhttp -plain`
 (or the panel) puts one on port 80, or another port of plain web sites if
@@ -314,7 +323,8 @@ novra-server ways set 2 -http3       # HTTP/3 for a way there is (-no-http3: off
 novra-server ways off 3              # and on, del
 novra-server ways check              # fails if a way cannot listen
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # change a way's settings
-novra-server ways set 3 -new-secret  # a new password for an SSH way
+novra-server ways add webrtc         # a WebRTC way, on UDP 7882 or another that is free
+novra-server ways set 3 -new-secret  # a new password for an SSH way (a WebRTC way: a new ICE name and password)
 novra-server ways address vpn.example.org -ways   # every way reached there
 ```
 

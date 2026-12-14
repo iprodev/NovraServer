@@ -13,6 +13,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,6 +67,8 @@ func initCmd(args []string, stdout io.Writer) error {
 	sshOn := flags.Bool("ssh", false, "")
 	sshListen := flags.String("ssh-listen", "", "")
 	sshUser := flags.String("ssh-user", "", "")
+	webrtcOn := flags.Bool("webrtc", false, "")
+	webrtcListen := flags.String("webrtc-listen", "", "")
 	forms := flags.String("forms", "", "")
 	certFile := flags.String("certificate", "", "")
 	certKey := flags.String("certificate-key", "", "")
@@ -86,8 +89,9 @@ func initCmd(args []string, stdout io.Writer) error {
 	quic := *quicOn || *quicPorts != "" || *quicObfs
 	xhttp := *xhttpOn || *xhttpListen != "" || *xhttpHost != "" || *xhttpPath != ""
 	ssh := *sshOn || *sshListen != "" || *sshUser != ""
-	if *zone == "" && !tls && !reality && *cdnHost == "" && !quic && !xhttp && !ssh {
-		return fmt.Errorf("%w: give a way in: -zone for DNS, -name or -address for TLS, -reality-target, -cdn-host, -quic, -xhttp or -ssh", errUsage)
+	webrtc := *webrtcOn || *webrtcListen != ""
+	if *zone == "" && !tls && !reality && *cdnHost == "" && !quic && !xhttp && !ssh && !webrtc {
+		return fmt.Errorf("%w: give a way in: -zone for DNS, -name or -address for TLS, -reality-target, -cdn-host, -quic, -xhttp, -ssh or -webrtc", errUsage)
 	}
 	if (*certFile == "") != (*certKey == "") {
 		return fmt.Errorf("%w: -certificate and -certificate-key go together", errUsage)
@@ -106,8 +110,8 @@ func initCmd(args []string, stdout io.Writer) error {
 	if host == "" {
 		host = *name
 	}
-	if (reality || quic || ssh || (xhttp && *xhttpHost == "")) && host == "" {
-		return fmt.Errorf("%w: reality, QUIC, XHTTP and SSH need -address or -name, where clients reach this machine", errUsage)
+	if (reality || quic || ssh || webrtc || (xhttp && *xhttpHost == "")) && host == "" {
+		return fmt.Errorf("%w: reality, QUIC, XHTTP, SSH and WebRTC need -address or -name, where clients reach this machine", errUsage)
 	}
 	if *acme && *name == "" {
 		return fmt.Errorf("%w: -acme needs -name, the server's name that Let's Encrypt is to check", errUsage)
@@ -177,6 +181,17 @@ func initCmd(args []string, stdout io.Writer) error {
 		f.Inbounds = append(f.Inbounds, server.Inbound{
 			Type: server.InboundSSH, Listen: listen, Address: net.JoinHostPort(host, portOf(listen, "22")),
 			User: u, Secret: randomHex(16),
+		})
+	}
+	if webrtc {
+		listen := *webrtcListen
+		if listen == "" {
+			listen = ":" + strconv.Itoa(server.WebRTCPort)
+		}
+		user, secret := server.NewWebRTCCredentials()
+		f.Inbounds = append(f.Inbounds, server.Inbound{
+			Type: server.InboundWebRTC, Listen: listen, Address: net.JoinHostPort(host, portOf(listen, strconv.Itoa(server.WebRTCPort))),
+			User: user, Secret: secret,
 		})
 	}
 	if reality {

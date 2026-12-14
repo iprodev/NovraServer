@@ -498,3 +498,46 @@ func TestWaysSetAndDevices(t *testing.T) {
 		t.Error("the devices did not change")
 	}
 }
+
+// The WebRTC way, as init writes it and ways add adds it: on UDP 7882,
+// with an ICE name and password, its certificate beside the file and its
+// fingerprint in the link.
+func TestWebRTCWay(t *testing.T) {
+	dir := t.TempDir()
+	config := filepath.Join(dir, "config.json")
+	status, out, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-no-tls", "-user", "hemn", "-api", "off", "-webrtc")
+	if status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	f, err := server.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(f.Inbounds) != 1 {
+		t.Fatalf("the ways: %+v", f.Inbounds)
+	}
+	w := f.Inbounds[0]
+	if w.Type != server.InboundWebRTC || w.Listen != ":7882" || w.Address != "203.0.113.7:7882" || len(w.User) != 4 || len(w.Secret) != 24 {
+		t.Errorf("webrtc: %+v", w)
+	}
+	if names := sessionsOf(t, linkIn(t, out)); names != "webrtc" {
+		t.Errorf("the link's ways: %s", names)
+	}
+	if _, err := os.Stat(filepath.Join(dir, server.WebRTCCertificateFile)); err != nil {
+		t.Errorf("the certificate: %v", err)
+	}
+
+	// Another, added on a free port, and given a new name and password.
+	if status, out, stderr := execute("ways", "add", "webrtc", "-config", config); status != 0 || !strings.Contains(out, "Added webrtc on udp :10000") {
+		t.Fatalf("ways add webrtc: %d %s %s", status, out, stderr)
+	}
+	f, _ = server.ReadFile(config)
+	before := f.Inbounds[1]
+	if status, out, stderr := execute("ways", "set", "2", "-new-secret", "-config", config); status != 0 {
+		t.Fatalf("ways set -new-secret: %d %s %s", status, out, stderr)
+	}
+	f, _ = server.ReadFile(config)
+	if after := f.Inbounds[1]; after.User == before.User || after.Secret == before.Secret || len(after.Secret) != 24 {
+		t.Errorf("a new name and password: %+v, then %+v", before, after)
+	}
+}
