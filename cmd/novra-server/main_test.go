@@ -240,9 +240,10 @@ func TestInitEveryWay(t *testing.T) {
 	pub, _ := server.PublicKey(key)
 	u, _ := f.User("hemn")
 	p, err := server.UserProfile(f, pub, nil, &u)
-	// Each way over TLS in its three forms: the handshake whole, in pieces,
-	// and in tiny pieces over the name.
-	if err != nil || len(p.Chains) != 10 || p.Chains[3].Stages() != "relay > reality:whole > direct" || p.Chains[9].Stages() != "relay > quic > direct" {
+	// Each way over TLS in its forms: the handshake whole, in pieces,
+	// and in tiny pieces over the name; the TLS way, known by its
+	// address and no name, sends none to cut (core v0.52.0).
+	if err != nil || len(p.Chains) != 9 || p.Chains[2].Stages() != "relay > reality:whole > direct" || p.Chains[8].Stages() != "relay > quic > direct" {
 		t.Errorf("the link's ways: %v, %v", p.Chains, err)
 	}
 

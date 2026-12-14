@@ -60,7 +60,9 @@ func TestInitXHTTPAndSSH(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if names, want := sessionsOf(t, link), "tls:whole tls:sni xhttp:whole xhttp:sni ssh"; names != want {
+	// Known by its address and no name, the ways send no name, so none
+	// is cut into pieces (core v0.52.0).
+	if names, want := sessionsOf(t, link), "tls:whole xhttp:whole ssh"; names != want {
 		t.Errorf("the link's ways: %s, not %s", names, want)
 	}
 
