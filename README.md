@@ -408,8 +408,9 @@ XHTTP ways, and for a CDN's strict mode.
 5. **Back to the server's own**: in NovraPanel, or `PUT
    /api/inbounds/N/certificate` with `{"use": "self"}`.
 
-A certificate is checked before it is used: its key, its dates, and the
-way's name or address; a way that does not start with it is put back as
+A certificate is checked before it is used, its key and its dates; one
+that is not for the way's name or address is used all the same, shown so,
+and pinned in the links. A way that does not start with it is put back as
 it was. Links made before keep working where the certificate is for what
 they check (the way's name, or its address); otherwise send the users
 their links again.
@@ -486,7 +487,7 @@ what a panel can be built on.
 | `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs"}`; on a free port of those usual for its type if no `port`; it serves at once |
 | `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`) |
 | `DELETE /api/inbounds/N` | take way N away |
-| `PUT /api/inbounds/N/certificate` | way N's certificate: `{"use": "files", "certificate", "key"}` (PEM, the chain after the certificate; kept in `own-certs/`), `{"use": "letsencrypt", "name", "email"}` (the way's name, or the machine's address, when no `name`; up to three minutes), or `{"use": "self"}`; `"all": true` for every way that takes one. The ways come back, each with its `cert`: `source`, `names`, `issuer`, `not_after`, `for` (what the apps check), `fits`, `trusted` |
+| `PUT /api/inbounds/N/certificate` | way N's certificate: `{"use": "files", "certificate", "key"}` (PEM, the chain after the certificate; kept in `own-certs/`), `{"use": "letsencrypt", "name", "email"}` (the way's name, or the machine's address, when no `name`; up to three minutes), or `{"use": "self"}`; `"all": true` for every way that takes one. The ways come back, each with its `cert`: `source`, `names`, `issuer`, `not_after`, `for` (what the apps check), `fits`, `trusted`, `fingerprint` |
 | `PUT /api/inbounds/order` | put the ways in another order: `{"order": [N, …]}`, every way's number once, the first first; the links list the ways in this order, and the apps try them from the first; nothing restarts |
 | `PUT /api/address` | where clients reach the machine: `{"address", "ways"}`; `ways` true moves every way there |
 | `GET /api/system` | the machine: processors, memory, swap, disk, load, uptime, network (in all and per second), sockets, the server's own process |

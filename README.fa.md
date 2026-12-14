@@ -412,7 +412,8 @@ Let's Encrypt ماشین را روی پورت TCP ۸۰ وارسی می‌کند:
 ۵. **برگشت به گواهی خود سرور**: در NovraPanel، یا `PUT /api/inbounds/N/certificate` با
    `{"use": "self"}`.
 
-گواهی پیش از استفاده بررسی می‌شود: کلیدش، تاریخ‌هایش، و نام یا آدرس راه؛ راهی که با آن بالا
+گواهی پیش از استفاده بررسی می‌شود: کلیدش و تاریخ‌هایش؛ گواهی‌ای که برای نام یا آدرس راه
+نیست باز هم به کار می‌رود، این را نشان می‌دهد و در لینک‌ها pin می‌شود. راهی که با آن بالا
 نیاید به حال قبل برمی‌گردد. لینک‌های قبلی هم کار می‌کنند اگر گواهی برای همان چیزی باشد که
 می‌سنجند (نام راه، یا آدرسش)؛ وگرنه لینک‌ها را دوباره برای کاربران بفرستید.
 
@@ -483,7 +484,7 @@ JSON روی HTTP، روی آدرسی که در `api` است (loopback ماشین
 | `POST /api/inbounds` | افزودن راه: `{"type", "port", "target", "ssh_user", "host", "zone", "resolvers", "record", "ports", "obfs"}`؛ اگر `port` نباشد روی پورت آزادی از پورت‌های معمول آن نوع؛ همان لحظه کار می‌کند |
 | `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `ports`، `obfs`، `ssh_user`، `banner`، `new_secret`) |
 | `DELETE /api/inbounds/N` | برداشتن راه N |
-| `PUT /api/inbounds/N/certificate` | گواهی راه N: `{"use": "files", "certificate", "key"}` (PEM، زنجیره بعد از گواهی؛ در `own-certs/` نگه داشته می‌شود)، `{"use": "letsencrypt", "name", "email"}` (بی `name`، نام راه یا آدرس ماشین؛ تا سه دقیقه)، یا `{"use": "self"}`؛ با `"all": true` برای همه‌ی راه‌هایی که گواهی می‌گیرند. راه‌ها برمی‌گردند، هر کدام با `cert`: `source`، `names`، `issuer`، `not_after`، `for` (آنچه اپ می‌سنجد)، `fits`، `trusted` |
+| `PUT /api/inbounds/N/certificate` | گواهی راه N: `{"use": "files", "certificate", "key"}` (PEM، زنجیره بعد از گواهی؛ در `own-certs/` نگه داشته می‌شود)، `{"use": "letsencrypt", "name", "email"}` (بی `name`، نام راه یا آدرس ماشین؛ تا سه دقیقه)، یا `{"use": "self"}`؛ با `"all": true` برای همه‌ی راه‌هایی که گواهی می‌گیرند. راه‌ها برمی‌گردند، هر کدام با `cert`: `source`، `names`، `issuer`، `not_after`، `for` (آنچه اپ می‌سنجد)، `fits`، `trusted`، `fingerprint` |
 | `PUT /api/address` | جایی که کلاینت‌ها به ماشین می‌رسند: `{"address", "ways"}`؛ با `ways` همه‌ی راه‌ها به آنجا می‌روند |
 | `GET /api/system` | ماشین: پردازنده، حافظه، swap، دیسک، load، uptime، شبکه (کل و در ثانیه)، سوکت‌ها، خود سرور |
 | `GET` و `PUT /api/routing` | مسیریابی |
