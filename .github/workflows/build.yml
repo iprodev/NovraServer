@@ -33,7 +33,6 @@ jobs:
           - windows/arm64
           - darwin/amd64
           - darwin/arm64
-          - android/arm64
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-go@v7

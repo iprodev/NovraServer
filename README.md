@@ -28,7 +28,7 @@ core's server side, and tests the result against the real client.
 ## Download
 
 Every release on the [Releases page](https://github.com/iprodev/NovraServer/releases) has static binaries
-for Linux (including MIPS routers), Windows, macOS and Android, with SHA-256
+for Linux (including MIPS routers), Windows and macOS, with SHA-256
 checksums in `sha256sums.txt`. A 64-bit Linux server takes
 `novra-server-linux-amd64` (or `-arm64`):
 

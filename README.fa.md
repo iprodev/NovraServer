@@ -27,7 +27,7 @@ Novra سه مخزن است:
 ## دانلود
 
 هر نسخه در [صفحه‌ی Releases](https://github.com/iprodev/NovraServer/releases) فایل‌های اجرایی آماده برای لینوکس
-(از جمله روترهای MIPS)، ویندوز، macOS و اندروید دارد و hash‌های SHA-256 آن‌ها در
+(از جمله روترهای MIPS)، ویندوز و macOS دارد و hash‌های SHA-256 آن‌ها در
 `sha256sums.txt` است. سرور لینوکس ۶۴ بیتی `novra-server-linux-amd64` (یا `-arm64`)
 را می‌خواهد:
 
