@@ -213,7 +213,7 @@ func useCertificate(config string, c certs.Certificate, what string, stdout io.W
 	}
 	want := strings.Split(what, ",")
 	all := slices.Contains(want, "all")
-	used := []string{}
+	used, notes := []string{}, []string{}
 	for i := range f.Inbounds {
 		in := &f.Inbounds[i]
 		switch in.Type {
@@ -230,6 +230,9 @@ func useCertificate(config string, c certs.Certificate, what string, stdout io.W
 			if in.Type == server.InboundTLS && in.Name == "" && net.ParseIP(c.Name) == nil {
 				in.Name = c.Name
 			}
+			if in.Type == server.InboundTLS && in.Name != "" && net.ParseIP(c.Name) != nil {
+				notes = append(notes, fmt.Sprintf("The tls way sends the name %s, which this certificate for an address is not for: the links pin it. Leave the way's name empty for the apps to check it as a browser does (no name sent).", in.Name))
+			}
 			used = append(used, in.Type)
 		}
 	}
@@ -243,6 +246,9 @@ func useCertificate(config string, c certs.Certificate, what string, stdout io.W
 	}
 	if err := f.WriteFile(config); err != nil {
 		return err
+	}
+	for _, n := range notes {
+		fmt.Fprintln(stdout, n)
 	}
 	_, err = fmt.Fprintf(stdout, "Used for: %s. %s\n", strings.Join(used, ", "), restartNote)
 	return err
