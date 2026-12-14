@@ -264,3 +264,21 @@ func sameOwnerTree(dir, config string) {
 		return nil
 	})
 }
+
+// ownMade gives the files the server makes for its ways, the SSH host key
+// and the WebRTC certificate, the configuration's owner: where a command
+// run as root made them in the file (the server not running), the server
+// is to read them.
+func ownMade(config string) {
+	dir := filepath.Dir(config)
+	for _, name := range []string{server.SSHHostKeyFile, server.WebRTCCertificateFile} {
+		if p := filepath.Join(dir, name); exists(p) {
+			sameOwner(p, config)
+		}
+	}
+}
+
+func exists(path string) bool {
+	_, err := os.Stat(path)
+	return err == nil
+}

@@ -267,6 +267,7 @@ func userCmd(ctx context.Context, args []string, stdout, stderr io.Writer) error
 	if err != nil {
 		return err
 	}
+	defer ownMade(*config)
 	switch sub {
 	case "list":
 		views, err := u.list(ctx)

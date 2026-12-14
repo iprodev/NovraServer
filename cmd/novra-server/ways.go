@@ -161,6 +161,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	if err != nil {
 		return err
 	}
+	defer ownMade(*config)
 	// done says what a change did, and what is left.
 	done := func(what string) error {
 		if w.live() {

@@ -1310,7 +1310,7 @@ main() {
 			fail "the management API could not be made ready for the panel (what novra-server said is above)"
 		}
 	fi
-	for f in "$KEY" "$DIR/tls.crt" "$DIR/tls.key" "$DIR/api.crt" "$DIR/api.key" "$DIR/ssh_host_ed25519_key"; do
+	for f in "$KEY" "$DIR/tls.crt" "$DIR/tls.key" "$DIR/api.crt" "$DIR/api.key" "$DIR/ssh_host_ed25519_key" "$DIR/webrtc.pem"; do
 		if [ -e "$f" ]; then
 			chown "root:$RUNAS" "$f"
 			chmod 0640 "$f"

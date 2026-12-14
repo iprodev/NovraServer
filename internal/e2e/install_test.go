@@ -82,7 +82,7 @@ func TestInstallerSaysWhatIsWrong(t *testing.T) {
 			args []string
 			says string
 		}{
-			{[]string{"-no-tls"}, "with -no-tls a server needs another way in: -zone, -reality, -cdn, -quic, -xhttp or -ssh"},
+			{[]string{"-no-tls"}, "with -no-tls a server needs another way in: -zone, -reality, -cdn, -quic, -xhttp, -ssh or -webrtc"},
 			{[]string{"-acme", "-le", "-name", "example.com"}, "-acme or -le, not both"},
 			{[]string{"-webroot", "/var/www/html"}, "-webroot and -email go with -le"},
 			{[]string{"-le", "-email", "a b@c"}, "the email may hold only"},
