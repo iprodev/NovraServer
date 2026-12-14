@@ -1118,6 +1118,19 @@ func TestInstaller(t *testing.T) {
 		}
 		return resp.StatusCode
 	}
+	// The newest release may be older than this program, and not know
+	// the ways it adds by itself: those are taken away first, so that the
+	// update is tried on a configuration the release can read.
+	var inbounds []struct {
+		N    int    `json:"n"`
+		Type string `json:"type"`
+	}
+	asPanel(http.MethodGet, "/api/inbounds", nil, &inbounds)
+	for i := len(inbounds) - 1; i >= 0; i-- {
+		if inbounds[i].Type == "webrtc" {
+			asPanel(http.MethodDelete, fmt.Sprintf("/api/inbounds/%d", inbounds[i].N), nil, nil)
+		}
+	}
 	if code := asPanel(http.MethodPost, "/api/update", map[string]string{"version": "latest"}, nil); code != http.StatusAccepted {
 		t.Fatalf("an update asked for: %d", code)
 	}
