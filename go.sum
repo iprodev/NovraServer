@@ -31,6 +31,8 @@ github.com/iprodev/novracore v0.57.0 h1:msSdBeHvllAG7fp+QmhtdhCRmww6P12STZNMtrhC
 github.com/iprodev/novracore v0.57.0/go.mod h1:VO70QmL77VvsDl457nA11WzD293iy6YsSyDOUXH5MjA=
 github.com/iprodev/novracore v0.59.0 h1:LJrRc7q3CEk4sE8YdgSnM04ITKXwC4+ejohVtrpvAxc=
 github.com/iprodev/novracore v0.59.0/go.mod h1:VO70QmL77VvsDl457nA11WzD293iy6YsSyDOUXH5MjA=
+github.com/iprodev/novracore v0.60.0 h1:duzZFHuO3Gan8VN9D4bS3mpuDlfnv+1a+89le+5YkNc=
+github.com/iprodev/novracore v0.60.0/go.mod h1:VO70QmL77VvsDl457nA11WzD293iy6YsSyDOUXH5MjA=
 github.com/klauspost/compress v1.17.4 h1:Ej5ixsIri7BrIjBkRZLTo6ghwrEtHFk7ijlczPW4fZ4=
 github.com/klauspost/compress v1.17.4/go.mod h1:/dCuZOvVtNoHsyb+cuJD3itjs3NbnF6KH9zAO4BDxPM=
 github.com/klauspost/cpuid/v2 v2.4.2 h1:xRw7IZEsAgVCp6trS/DgWbTAqpixhmywgVgBjYGg1bQ=
