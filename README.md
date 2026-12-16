@@ -530,7 +530,11 @@ what a panel can be built on.
 | `PUT /api/inbounds/N/certificate` | way N's certificate: `{"use": "files", "certificate", "key"}` (PEM, the chain after the certificate; kept in `own-certs/`), `{"use": "letsencrypt", "name", "email"}` (the way's name, or the machine's address, when no `name`; up to three minutes), or `{"use": "self"}`; `"all": true` for every way that takes one. The ways come back, each with its `cert`: `source`, `names`, `issuer`, `not_after`, `for` (what the apps check), `fits`, `trusted`, `fingerprint` |
 | `PUT /api/inbounds/order` | put the ways in another order: `{"order": [N, …]}`, every way's number once, the first first; the links list the ways in this order, and the apps try them from the first; nothing restarts |
 | `PUT /api/address` | where clients reach the machine: `{"address", "ways"}`; `ways` true moves every way there |
-| `GET /api/system` | the machine: processors, memory, swap, disk, load, uptime, network (in all and per second), sockets, the server's own process |
+| `GET /api/system` | the machine: processors, memory, swap, disk, load, uptime, network (in all and per second), sockets, its addresses, devices online (in all and by kind of way), the server's own process (memory, threads, version, log level, whether it can start again) |
+| `GET /api/system/history?window=SECONDS&points=N` | the machine over the last seconds (60 to 86400): every two seconds for an hour or less, else every minute; at most N points (300 by default), each keeping its peaks |
+| `GET /api/logs?after=SEQ&limit=N` | the server's last log lines (5,000 at most), those after the line `after`, and the level they are kept at; addresses are in them |
+| `PUT /api/log` | `{"level": "debug"}` (`info`, `warn`, `error`): the log's level, at once and in the file |
+| `POST /api/restart` | the server stops and systemd starts it again (409 where it is not run by systemd) |
 | `GET`, `PUT /api/routing` | the routing |
 | `POST /api/reload` | read the file again |
 | `GET /api/reports?after=` | how the ways did for the apps that connected: each report numbered (`seq`), with its time, user, country, the app's mobile network, the provider of its network (`asn`, `isp`) and every way it tried; those after the number `after`, or after the time `since` (RFC 3339); the last 5,000 are kept in `reports.json` beside the state file, never the address they came from |

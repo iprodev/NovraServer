@@ -496,12 +496,24 @@ func runFile(ctx context.Context, path string, verbose bool, stderr io.Writer) e
 	if verbose {
 		level = slog.LevelDebug
 	}
-	log := slog.New(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: level}))
+	// The log is kept for the management API too (a panel shows it), at a
+	// level the API can change.
+	logs := server.NewLogs(level)
+	log := slog.New(logs.Handler(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelDebug})))
 	s, err := server.Open(path, log)
 	if err != nil {
 		return err
 	}
 	s.SetVersion(version)
+	s.UseLogs(logs)
+	// Under systemd, which starts the program again whenever it ends, the
+	// API can ask for a start again: the server stops as it does at a
+	// SIGTERM, and the program ends.
+	ctx, again := context.WithCancel(ctx)
+	defer again()
+	if os.Getenv("INVOCATION_ID") != "" {
+		s.SetRestart(again)
+	}
 	hup := make(chan os.Signal, 1)
 	signal.Notify(hup, syscall.SIGHUP)
 	defer signal.Stop(hup)
