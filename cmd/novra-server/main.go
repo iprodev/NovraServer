@@ -499,7 +499,15 @@ func runFile(ctx context.Context, path string, verbose bool, stderr io.Writer) e
 	// The log is kept for the management API too (a panel shows it), at a
 	// level the API can change.
 	logs := server.NewLogs(level)
-	log := slog.New(logs.Handler(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: slog.LevelDebug})))
+	// The system's own log (journald, under systemd) gets the lines at
+	// info and above, never the debug ones, which can be many: those are
+	// kept by the server, in the file beside its state, of the size its
+	// file says (log_max_mb). -v, at a terminal, shows them too.
+	out := slog.LevelInfo
+	if verbose {
+		out = slog.LevelDebug
+	}
+	log := slog.New(logs.Handler(slog.NewTextHandler(stderr, &slog.HandlerOptions{Level: out})))
 	s, err := server.Open(path, log)
 	if err != nil {
 		return err

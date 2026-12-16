@@ -54,6 +54,7 @@ UPDATER_SERVICE=/etc/systemd/system/novra-server-update.service
 UPDATER_RC=/etc/init.d/novra-server-update
 BBR_MODULES=/etc/modules-load.d/novra-server.conf
 BBR_SYSCTL=/etc/sysctl.d/90-novra-server.conf
+SOCKETS_SYSCTL=/etc/sysctl.d/91-novra-server-sockets.conf
 RAW=https://raw.githubusercontent.com/iprodev/NovraServer/main/install.sh
 
 usage() {
@@ -388,7 +389,7 @@ uninstall() {
 			rc-update del "$s" default > /dev/null 2>&1 || true
 		done
 	fi
-	rm -f "$UNIT" "$RC" "$BIN" "$BIN.new" "$UPDATER" "$WATCHER" "$UPDATER_PATH" "$UPDATER_SERVICE" "$UPDATER_RC" "$DIR/updater" "$DIR/update-request" "$BBR_MODULES" "$BBR_SYSCTL"
+	rm -f "$UNIT" "$RC" "$BIN" "$BIN.new" "$UPDATER" "$WATCHER" "$UPDATER_PATH" "$UPDATER_SERVICE" "$UPDATER_RC" "$DIR/updater" "$DIR/update-request" "$BBR_MODULES" "$BBR_SYSCTL" "$SOCKETS_SYSCTL"
 	if [ "$init" = systemd ]; then
 		systemctl daemon-reload
 		systemctl reset-failed "$SERVICE" > /dev/null 2>&1 || true
@@ -432,6 +433,61 @@ bbr() {
 		fi
 	fi
 	say "Its ways over TCP use BBR, which carries far more where packets are lost; the machine's other programs are left as they were."
+}
+
+# Room for many users' connections: each of their applications' connections
+# is a socket of the server's towards its destination. Each setting is made
+# only more generous than the machine has it, never less, and kept in a file
+# of its own, which removing the server removes.
+sockets() {
+	# lines are what was set, each ended with ";".
+	lines=""
+	# more() sets name to want where the machine has less, and notes it.
+	more() {
+		name=$1
+		want=$2
+		file=/proc/sys/$(printf '%s' "$name" | tr . /)
+		[ -r "$file" ] || return 0
+		have=$(awk '{print $1}' "$file" 2> /dev/null)
+		case $have in '' | *[!0-9]*) return 0 ;; esac
+		[ "$have" -ge "$want" ] && return 0
+		if sysctl -q -w "$name=$want" > /dev/null 2>&1; then
+			lines="$lines$name = $want;"
+		fi
+	}
+	# less() sets name to want where the machine has more: the lower end
+	# of the ports for outgoing connections, so that there are more.
+	less() {
+		name=$1
+		want=$2
+		file=/proc/sys/$(printf '%s' "$name" | tr . /)
+		[ -r "$file" ] || return 0
+		low=$(awk '{print $1}' "$file" 2> /dev/null)
+		high=$(awk '{print $2}' "$file" 2> /dev/null)
+		case $low$high in '' | *[!0-9]*) return 0 ;; esac
+		[ "$low" -le "$want" ] && return 0
+		if sysctl -q -w "$name=$want $high" > /dev/null 2>&1; then
+			lines="$lines$name = $want $high;"
+		fi
+	}
+	more net.core.somaxconn 4096
+	more net.ipv4.tcp_max_syn_backlog 8192
+	more net.netfilter.nf_conntrack_max 262144
+	more fs.file-max 1048576
+	less net.ipv4.ip_local_port_range 10240
+	# Connections the server ended wait less before their ports are used
+	# again (the kernel's own 60 s).
+	fin=/proc/sys/net/ipv4/tcp_fin_timeout
+	if [ -r "$fin" ] && [ "$(cat "$fin")" -gt 15 ] 2> /dev/null && sysctl -q -w net.ipv4.tcp_fin_timeout=15 > /dev/null 2>&1; then
+		lines="${lines}net.ipv4.tcp_fin_timeout = 15;"
+	fi
+	if [ -n "$lines" ]; then
+		mkdir -p "${SOCKETS_SYSCTL%/*}" &&
+			{
+				printf '# novra-server: room for many connections. Written by its installer.\n'
+				printf '%s' "$lines" | tr ';' '\n'
+			} > "$SOCKETS_SYSCTL" 2> /dev/null || true
+	fi
 }
 
 # The sockets that listen on a port (u: UDP, t: TCP), without the server's
@@ -1345,7 +1401,7 @@ User=$RUNAS
 Group=$RUNAS
 Restart=always
 RestartSec=2
-LimitNOFILE=65536
+LimitNOFILE=1048576
 
 # It may take ports 53 and 443, and nothing else that needs root.
 AmbientCapabilities=CAP_NET_BIND_SERVICE
@@ -1413,6 +1469,7 @@ EOF
 	fi
 	updater
 	bbr
+	sockets
 	if [ "$init" = systemd ]; then
 		systemctl daemon-reload
 		systemctl enable --now "$SERVICE-update.path" > /dev/null 2>&1 ||
