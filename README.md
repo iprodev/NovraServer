@@ -177,6 +177,7 @@ again every 30 seconds.
 | `-xhttp`          | a way in over HTTP/2, as Xray's XHTTP, on TCP port 2053 (or another that is free) |
 | `-ssh`            | a way in that is a real SSH connection, as a censor sees it, on TCP port 2222 (or another that is free) |
 | `-webrtc`         | a way in that is a WebRTC data channel, as to a media server in a video call, on UDP port 7882 (or another that is free) |
+| `-lightwarp N`    | [LightWarp](https://github.com/iprodev/LightWarp) beside the server: N tunnels to Cloudflare WARP, served on 127.0.0.1:40000, for the routing to send the sites that refuse this machine's address to (systemd only); a panel can also install it, check its tunnels and give them new addresses |
 | `-yes`            | ask nothing, at a terminal too                                       |
 | `-advanced`       | ask, where stdin is not a terminal (`curl ... \| sudo sh -s -- -advanced`) |
 | `-panel PORT`     | the management API over HTTPS on TCP port PORT, for [NovraPanel](#novrapanel); prints the line to give the panel |

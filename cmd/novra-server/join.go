@@ -163,6 +163,7 @@ func updateDoneCmd(args []string) error {
 	ok := fs.Bool("ok", false, "")
 	ver := fs.String("version", "", "")
 	logFile := fs.String("log", "", "")
+	what := fs.String("what", "", "")
 	if err := parse(fs, args); err != nil {
 		return err
 	}
@@ -177,7 +178,15 @@ func updateDoneCmd(args []string) error {
 		}
 	}
 	raw, _ := json.MarshalIndent(r, "", "  ")
-	path := filepath.Join(filepath.Dir(*config), server.UpdateResultFile)
+	name := server.UpdateResultFile
+	switch *what {
+	case "":
+	case "lightwarp": // LightWarp installed or removed
+		name = server.LightWarpResultFile
+	default:
+		return fmt.Errorf("update-done: -what: lightwarp, or nothing")
+	}
+	path := filepath.Join(filepath.Dir(*config), name)
 	if err := os.WriteFile(path+".new", append(raw, '\n'), 0o644); err != nil {
 		return err
 	}

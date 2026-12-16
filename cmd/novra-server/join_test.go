@@ -99,4 +99,16 @@ func TestJoinAndUpdateDone(t *testing.T) {
 	if json.Unmarshal(raw, &r) != nil || !r.OK || r.Version != "v0.27.0" || !strings.HasSuffix(r.Log, "the end\n") || len(r.Log) > 4000 {
 		t.Errorf("the result: %s", raw)
 	}
+	// LightWarp's, beside it.
+	if status, _, stderr := execute("update-done", "-config", config, "-what", "lightwarp", "-version", "lightwarp v1.4.0", "-log", log); status != 0 {
+		t.Fatalf("update-done -what lightwarp: %s", stderr)
+	}
+	raw, _ = os.ReadFile(filepath.Join(dir, server.LightWarpResultFile))
+	r = server.UpdateResult{}
+	if json.Unmarshal(raw, &r) != nil || r.OK || r.Version != "lightwarp v1.4.0" {
+		t.Errorf("LightWarp's result: %s", raw)
+	}
+	if status, _, _ := execute("update-done", "-config", config, "-what", "other"); status == 0 {
+		t.Error("-what other taken")
+	}
 }

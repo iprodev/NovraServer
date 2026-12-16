@@ -133,6 +133,11 @@ certificates, the panel and the service. As root:
                     eyes (TCP port 2222, or another that is free)
   -webrtc           a way in that is a WebRTC data channel, as to a media
                     server (UDP port 7882, or another that is free)
+  -lightwarp N      LightWarp beside the server (github.com/iprodev/LightWarp):
+                    N tunnels to Cloudflare WARP, served on 127.0.0.1:40000,
+                    for the routing to send the sites that refuse this
+                    machine's address to; also on a server installed before
+                    (systemd only)
   -yes              ask nothing, at a terminal too
   -panel PORT       let NovraPanel manage this server: its management API
                     over HTTPS on TCP port PORT (8090, say), and a line to
@@ -567,6 +572,27 @@ agree() {
 	done
 }
 
+# lightwarp_setup installs LightWarp (github.com/iprodev/LightWarp) beside
+# the server with $1 tunnels to Cloudflare WARP, served as SOCKS5 on
+# 127.0.0.1:40000 for the routing; or sets the number on one installed.
+lightwarp_setup() {
+	if [ "$init" != systemd ] || ! command -v bash > /dev/null 2>&1; then
+		warn "LightWarp needs bash and systemd: it was not installed."
+		return 0
+	fi
+	ready
+	say "Installing LightWarp with $1 tunnels…"
+	if fetch https://raw.githubusercontent.com/iprodev/LightWarp/main/install.sh "$work/lightwarp.sh" &&
+		bash "$work/lightwarp.sh" --count "$1" < /dev/null > "$work/lightwarp.log" 2>&1 &&
+		/usr/local/bin/lightwarp config set -c /etc/lightwarp/config.yaml "count=$1" >> "$work/lightwarp.log" 2>&1 &&
+		systemctl restart lightwarp >> "$work/lightwarp.log" 2>&1; then
+		say "LightWarp serves its pool on 127.0.0.1:40000: send sites to it in the routing (outbound lightwarp)."
+	else
+		warn "LightWarp could not be installed:"
+		tail -n 5 "$work/lightwarp.log" 2> /dev/null | sed 's/^/  /'
+	fi
+}
+
 # updater sets up what lets a panel bring the server up to date: the
 # server, which runs as its own user, writes the version it is asked for
 # into $DIR/update-request; a path unit sees it and has root run this
@@ -585,6 +611,38 @@ request=$DIR/update-request
 wanted=$(head -n 1 "$request" | tr -d ' \r\n')
 rm -f "$request"
 case "$wanted" in
+lightwarp:*)
+	# LightWarp beside the server, as the panel asked: N tunnels, or
+	# removed.
+	n=${wanted#lightwarp:}
+	case "$n" in
+	remove) set -- --uninstall ;;
+	'' | *[!0-9]*) exit 0 ;;
+	*) set -- --count "$n" ;;
+	esac
+	work=$(mktemp -d)
+	trap 'rm -rf "$work"' EXIT
+	url=https://raw.githubusercontent.com/iprodev/LightWarp/main/install.sh
+	ok=
+	if ! command -v bash > /dev/null 2>&1 || ! command -v systemctl > /dev/null 2>&1; then
+		echo "LightWarp needs bash and systemd" > "$work/log"
+	elif { curl -fsSL "$url" -o "$work/install.sh" || wget -qO "$work/install.sh" "$url"; } > "$work/log" 2>&1; then
+		if bash "$work/install.sh" "$@" < /dev/null > "$work/log" 2>&1; then
+			ok=-ok
+			# Its installer keeps the number in a configuration it finds.
+			if [ "$n" != remove ] && [ -x /usr/local/bin/lightwarp ]; then
+				{ /usr/local/bin/lightwarp config set -c /etc/lightwarp/config.yaml "count=$n" &&
+					systemctl restart lightwarp; } >> "$work/log" 2>&1 || ok=
+			fi
+		fi
+	else
+		echo "the installer could not be fetched from $url" >> "$work/log"
+	fi
+	now=$(/usr/local/bin/lightwarp version 2> /dev/null | head -n 1 | tr -cd 'A-Za-z0-9 ._()+-')
+	# shellcheck disable=SC2086 # $ok is an option, or nothing
+	/usr/local/bin/novra-server update-done -config "$DIR/config.json" -what lightwarp $ok -version "${now:-}" -log "$work/log" 2> /dev/null
+	exit 0
+	;;
 latest) url=https://github.com/iprodev/NovraServer/releases/latest/download/install.sh ;;
 v[0-9]*.[0-9]*.[0-9]*)
 	case "$wanted" in *[!v0-9.]*) exit 0 ;; esac
@@ -663,7 +721,8 @@ depend() {
 EOF
 		chmod 0755 "$UPDATER_RC"
 	fi
-	: > "$DIR/updater"
+	# What the helper does beside updates, for the server to read.
+	echo lightwarp > "$DIR/updater"
 	chmod 0644 "$DIR/updater"
 }
 
@@ -706,10 +765,11 @@ main() {
 	here=
 	ownfile=
 	ownkey=
+	lightwarp=
 
 	while [ $# -gt 0 ]; do
 		case "$1" in
-		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver | -reality | -cdn | -quic-ports | -panel | -webroot | -email | -join | -cert-file | -cert-key)
+		-zone | -name | -user | -version | -from | -binary | -listen | -tls-listen | -resolver | -reality | -cdn | -quic-ports | -panel | -webroot | -email | -join | -cert-file | -cert-key | -lightwarp)
 			[ $# -ge 2 ] || fail "$1 needs a value"
 			case "$1" in
 			-zone) zone=$2 ;;
@@ -731,6 +791,11 @@ main() {
 			-join) join=$2 ;;
 			-cert-file) ownfile=$2 ;;
 			-cert-key) ownkey=$2 ;;
+			-lightwarp)
+				case "$2" in '' | *[!0-9]*) fail "-lightwarp needs a number of tunnels" ;; esac
+				[ "$2" -ge 1 ] && [ "$2" -le 64 ] || fail "-lightwarp: 1 to 64 tunnels"
+				lightwarp=$2
+				;;
 			-quic-ports)
 				quic=yes
 				quicports=$2
@@ -1470,6 +1535,7 @@ EOF
 	updater
 	bbr
 	sockets
+	[ -z "$lightwarp" ] || lightwarp_setup "$lightwarp"
 	if [ "$init" = systemd ]; then
 		systemctl daemon-reload
 		systemctl enable --now "$SERVICE-update.path" > /dev/null 2>&1 ||
