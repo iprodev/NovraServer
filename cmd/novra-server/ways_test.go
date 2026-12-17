@@ -586,3 +586,46 @@ func TestTURNAndRelays(t *testing.T) {
 		t.Errorf("a relay for a TURN way: %d %s", status, stderr)
 	}
 }
+
+// TestMenuEndsAtCtrlC: Ctrl+C ends ctx alone; the menu, waiting for a line
+// from a terminal that gives none, closes at once.
+func TestMenuEndsAtCtrlC(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-api", "off"); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	never, _ := io.Pipe() // a terminal no one types into
+	var out, errOut strings.Builder
+	m := &menu{ctx: ctx, in: bufio.NewReader(never), out: &out, errOut: &errOut, config: config,
+		runCommandLine: func(string, ...string) error { return nil }}
+	ended := make(chan error, 1)
+	go func() { ended <- m.run() }()
+	time.Sleep(100 * time.Millisecond)
+	cancel()
+	select {
+	case err := <-ended:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("the menu did not close at Ctrl+C")
+	}
+}
+
+func TestLineFromGivesUpAtCtrlC(t *testing.T) {
+	r, w := io.Pipe()
+	go func() { _, _ = w.Write([]byte("yes\n")) }()
+	if line, err := lineFrom(context.Background(), bufio.NewReader(r)); err != nil || line != "yes\n" {
+		t.Fatalf("a line: %q %v", line, err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	time.AfterFunc(50*time.Millisecond, cancel)
+	start := time.Now()
+	if _, err := lineFrom(ctx, bufio.NewReader(r)); err == nil || time.Since(start) > time.Second {
+		t.Fatalf("no line, Ctrl+C: %v after %v", err, time.Since(start))
+	}
+	if _, err := allFrom(ctx, r); err == nil {
+		t.Fatal("allFrom read on after Ctrl+C")
+	}
+}

@@ -236,7 +236,7 @@ func routingCmd(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		var data []byte
 		var err error
 		if flags.Arg(0) == "-" {
-			data, err = io.ReadAll(io.LimitReader(os.Stdin, 1<<20))
+			data, err = allFrom(ctx, io.LimitReader(os.Stdin, 1<<20))
 		} else {
 			data, err = os.ReadFile(flags.Arg(0))
 		}

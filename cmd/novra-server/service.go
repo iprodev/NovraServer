@@ -165,7 +165,10 @@ func uninstallCmd(ctx context.Context, args []string, stdin io.Reader, stdout, s
 			what = "Remove novra-server, with its key, its configuration and its users? Their links stop working for good"
 		}
 		fmt.Fprintf(stdout, "%s (y/n) [n]: ", what)
-		line, _ := bufio.NewReader(stdin).ReadString('\n')
+		line, _ := lineFrom(ctx, bufio.NewReader(stdin))
+		if ctx.Err() != nil {
+			fmt.Fprintln(stdout) // Ctrl+C: nothing is removed
+		}
 		if a := strings.ToLower(strings.TrimSpace(line)); a != "y" && a != "yes" {
 			fmt.Fprintln(stdout, "Nothing is removed.")
 			return nil

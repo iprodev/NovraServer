@@ -57,14 +57,14 @@ func menuCmd(ctx context.Context, args []string, stdin io.Reader, stdout, stderr
 }
 
 // ask asks a question; def is the answer if none is given. At the end of
-// the input the menu closes.
+// the input, or at Ctrl+C, the menu closes.
 func (m *menu) ask(question, def string) string {
 	if def != "" {
 		fmt.Fprintf(m.out, "%s [%s]: ", question, def)
 	} else {
 		fmt.Fprintf(m.out, "%s: ", question)
 	}
-	line, err := m.in.ReadString('\n')
+	line, err := lineFrom(m.ctx, m.in)
 	if err != nil && line == "" {
 		m.done = true
 		fmt.Fprintln(m.out)
