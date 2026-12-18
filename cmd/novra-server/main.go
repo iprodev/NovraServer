@@ -180,6 +180,16 @@ const usage = `usage:
       send what they fit to an outbound (direct, block, or a proxy: SOCKS5,
       as LightWarp's, or HTTP; several servers used in turn), the first
       rule that fits deciding; everything else goes to the default (direct)
+  novra-server cover [show [-json]]
+  novra-server cover set SITE... [-rotate name|days|visit] [-days N]
+  novra-server cover add SITE | del SITE | clear
+  novra-server cover rotate name|days|visit [-days N]
+      web sites (https://name, up to 20) shown as this server's own to
+      whoever is not a user, on the TLS, CDN and XHTTP ways with no decoy
+      of their own: by the name the server is reached by (each name keeps
+      one), every N days the next (7 if not given), or by visitor (an hour
+      each). Show only sites that are yours or that you may show. With
+      none, a page of the server's own
   novra-server cert get NAME|IP [-email E] [-challenge http|webroot|tls] [-webroot DIR]
                         [-http-port PORT] [-staging] [-use all|tls,xhttp,quic,cdn,api]
   novra-server cert list | renew [-force] | del NAME
@@ -263,6 +273,8 @@ func dispatch(ctx context.Context, args []string, stdout, stderr io.Writer) erro
 		return apiCmd(args, stdout, stderr)
 	case "cert":
 		return certCmd(ctx, args, stdout, stderr)
+	case "cover":
+		return coverCmd(ctx, args, stdout, stderr)
 	case "routing":
 		return routingCmd(ctx, args, stdout, stderr)
 	case "ways":

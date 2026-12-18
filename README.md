@@ -394,6 +394,30 @@ address too: the server reads the name its TLS or HTTP asks for. The running
 server takes a change at once; the routing is in the configuration file
 under `"routing"`, and `routing set FILE` takes a whole one in JSON.
 
+## Cover sites
+
+Whoever reaches a TLS, CDN or XHTTP way without a user's key (a browser, a
+prober) gets a web site. By default it is a page of the server's own, the
+same on every server; better, other sites, fetched and shown as the
+server's own:
+
+```sh
+novra-server cover set https://blog.example https://photos.example
+novra-server cover rotate days -days 14   # name: each name keeps one; visit: each visitor, an hour
+novra-server cover show                   # and whether each answers
+novra-server cover clear
+```
+
+A site's addresses in its pages and redirects become the server's; its
+HSTS, Alt-Svc, content policy, reporting and cookies are left out, and the
+visitor's cookies and address are not passed on. Pages are kept for six
+hours, and shown for a week more if the site stops answering. Show only
+sites that are yours or that you may show: a famous brand, a bank or a shop
+shown on your name can get the name marked as fraud by browsers and the
+server suspended by its host. A way's own `decoy` (a web server's
+address) comes before the cover. In the file, under `"cover"`; NovraPanel
+sets it on each server's page.
+
 ## Certificates
 
 ```sh
