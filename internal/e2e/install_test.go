@@ -865,9 +865,10 @@ func TestInstaller(t *testing.T) {
 	connects(onlyWay(t, link, "ssh"))
 
 	// A connection outlives its way: during a slow download over TLS, a
-	// censor drops every packet to TCP port 443, and says nothing. QUIC,
-	// kept ready beside TLS (the standby of core v0.33.0), carries the
-	// session on at once, and the download goes on to its last byte, far
+	// censor drops every packet to TCP port 443, and says nothing. Once
+	// every way of the session has been silent a few seconds, a way of
+	// another kind is made beside them (core v0.69.0): QUIC answers, the
+	// session moves to it, and the download goes on to its last byte, far
 	// sooner than a way given up and found again would let it.
 	t.Log("— a download that outlives its way")
 	movesOver := onlyWay(t, link, "tls", "quic")
@@ -918,8 +919,14 @@ func TestInstaller(t *testing.T) {
 		t.Fatal("the download did not end")
 	}
 	undrop()
-	if log := said.String(); !strings.Contains(log, "another way carries the session too\" chain=\"relay > quic > direct\" mode=standby") {
-		t.Errorf("the client did not say QUIC was kept ready beside TLS:\n%s", log)
+	movedToQUIC := false
+	for _, line := range strings.Split(said.String(), "\n") {
+		if strings.Contains(line, "msg=\"moved to another way\"") && strings.Contains(line, "chain=\"relay > quic > direct\"") {
+			movedToQUIC = true
+		}
+	}
+	if !movedToQUIC {
+		t.Errorf("the client did not say the session moved to QUIC:\n%s", said.String())
 	}
 	stop()
 
