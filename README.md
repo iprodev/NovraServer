@@ -514,10 +514,18 @@ installer runs) and read by `novra-server run`:
   one. Wherever it stands in the order, the DNS way is the last resort:
   the app tries it after every other way, and a session carried by
   another way as well sends its bytes over DNS only while no other way
-  answers, from the server as from the app.
+  answers, from the server as from the app. The server keeps the answers
+  of the queries an app sends twice on a lossy line, for the copy that
+  comes late: `twin_memory_mb` in all (64 by default) and
+  `twin_memory_client_mb` for one app (4), the oldest going first. The
+  DNS way of this version speaks only to the app of the same time (core
+  v0.71.0 and later): update the server and the app together.
 - `keyless` lets in clients without a user key: links made before users
   existed. Their traffic is counted as `keyless`.
-- `exit` is what is done with each connection (below).
+- `exit` is what is done with each connection (below). Plain DNS that
+  comes through the tunnel for 1.1.1.1, 1.0.0.1, 8.8.8.8 or 8.8.4.4 the
+  server asks there over HTTPS itself; `"plain_names": true` passes it on
+  as it comes.
 - `address` is where clients reach the machine, its public address or
   name: the ways added later are reached there. Without it the ways' own
   addresses say it.
