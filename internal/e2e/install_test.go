@@ -918,14 +918,22 @@ func TestInstaller(t *testing.T) {
 	case <-time.After(4 * time.Minute):
 		t.Fatal("the download did not end")
 	}
-	undrop()
-	movedToQUIC := false
-	for _, line := range strings.Split(said.String(), "\n") {
-		if strings.Contains(line, "msg=\"moved to another way\"") && strings.Contains(line, "chain=\"relay > quic > direct\"") {
-			movedToQUIC = true
+	// The session's bytes can go on over the way made beside the stopped
+	// one before the client moves to it, and the download end first: the
+	// move is waited for, the way under it still dropped.
+	movedToQUIC := func() bool {
+		for _, line := range strings.Split(said.String(), "\n") {
+			if strings.Contains(line, "msg=\"moved to another way\"") && strings.Contains(line, "chain=\"relay > quic > direct\"") {
+				return true
+			}
 		}
+		return false
 	}
-	if !movedToQUIC {
+	for end := time.Now().Add(45 * time.Second); !movedToQUIC() && time.Now().Before(end); {
+		time.Sleep(500 * time.Millisecond)
+	}
+	undrop()
+	if !movedToQUIC() {
 		t.Errorf("the client did not say the session moved to QUIC:\n%s", said.String())
 	}
 	stop()
