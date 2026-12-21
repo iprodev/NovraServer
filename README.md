@@ -519,7 +519,11 @@ installer runs) and read by `novra-server run`:
   comes late: `twin_memory_mb` in all (64 by default) and
   `twin_memory_client_mb` for one app (4), the oldest going first. The
   DNS way of this version speaks only to the app of the same time (core
-  v0.71.0 and later): update the server and the app together.
+  v0.71.0 and later): update the server and the app together. On request
+  the server sends an app of a known user 64 KiB through a way, at most six
+  times an hour: the app's test of whether a kind of way it put behind DNS
+  carries again (core v0.72.0); keyless clients, and a seventh request
+  within the hour, are refused.
 - `keyless` lets in clients without a user key: links made before users
   existed. Their traffic is counted as `keyless`.
 - `exit` is what is done with each connection (below). Plain DNS that
