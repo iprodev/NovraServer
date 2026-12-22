@@ -234,6 +234,13 @@ HTTP/2 می‌رود: یک دانلود طولانی و آپلودهایی کن�
 کانال را با WebRTC مرورگر خود گوشی (WebView) باز می‌کند، پس هر بسته مال Chrome است؛ جاهای
 دیگر کلاینت آن را همان‌طور که Chrome می‌سازد می‌سازد. پورت UDP را باز کنید.
 
+راه‌هایی که از CDN می‌گذرند (`-cdn` و XHTTP با یک host) در لینک‌ها با نام رمزشده (ECH)
+هم می‌آیند، هر جا که CDN بپذیرد: وسط راه فقط نام خود CDN دیده می‌شود
+(برای همه‌ی سایت‌های پشت کلودفلر، `cloudflare-ech.com`). سرور هر ساعت این را در رکورد HTTPS همان
+نام در DNS نگاه می‌کند و `ways list` نتیجه را می‌گوید. در کلودفلر جایش SSL/TLS ‏← Edge
+Certificates ‏← Encrypted ClientHello است و در طرح رایگان خودش روشن است. بعضی شبکه‌ها ECH را
+هم می‌بندند، پس راه‌های بی‌رمز کنارش در لینک می‌مانند.
+
 راه XHTTP بدون TLS هم می‌تواند باشد: `novra-server ways add xhttp -plain` (یا از پنل)
 آن را روی پورت ۸۰ می‌گذارد، یا اگر گرفته باشد روی پورت دیگری از پورت‌های وب‌سایت‌های بدون
 TLS. فیلتری که TLS به سرور را می‌بندد ولی درخواست‌های سادهٔ وب را رد می‌کند، یک GET با
@@ -547,8 +554,8 @@ JSON روی HTTP، روی آدرسی که در `api` است (loopback ماشین
 | `PATCH /api/users/NAME` | تغییر مشتری: `quota`، `expires`، `add_days`، `disabled`، `devices`، `note`، `reset`، `new_key`، `key` |
 | `DELETE /api/users/NAME` | پاک کردن مشتری |
 | `GET /api/users/NAME/link` | لینک (تا سرور راه ورودی ندارد، 409) |
-| `GET /api/inbounds` | راه‌های ورود، شماره‌دار از ۱، با حال هر کدام: `state` یکی از `serving`، `failed` (با `error`) یا `off` |
-| `POST /api/inbounds` | افزودن راه: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: آی‌پی‌های تمیز راه CDN که لینک‌ها اپ را وامی‌دارند پیش از نام CDN امتحان کند؛ `settings`: همان‌هایی که `PATCH` می‌گیرد، یک‌جا)؛ اگر `port` نباشد روی پورت آزادی از پورت‌های معمول آن نوع؛ همان لحظه کار می‌کند |
+| `GET /api/inbounds` | راه‌های ورود، شماره‌دار از ۱، با حال هر کدام: `state` یکی از `serving`، `failed` (با `error`) یا `off`؛ برای راهی که از CDN می‌گذرد، `ech`: برای هر نامش این که CDN آن را رمزشده می‌پذیرد یا نه (`on`، `off` یا `lookup_failed`) |
+| `POST /api/inbounds` | افزودن راه: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: آی‌پی‌های تمیز CDN برای راهی که از CDN می‌گذرد؛ لینک‌ها اپ را وامی‌دارند پیش از نام CDN امتحانشان کند؛ `settings`: همان‌هایی که `PATCH` می‌گیرد، یک‌جا)؛ اگر `port` نباشد روی پورت آزادی از پورت‌های معمول آن نوع؛ همان لحظه کار می‌کند |
 | `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `clean`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `ports`، `obfs`، `ssh_user`، `banner`، `new_secret`، `http3`، `peers`، `relays`) |
 | `DELETE /api/inbounds/N` | برداشتن راه N |
 | `PUT /api/inbounds/N/certificate` | گواهی راه N: `{"use": "files", "certificate", "key"}` (PEM، زنجیره بعد از گواهی؛ در `own-certs/` نگه داشته می‌شود)، `{"use": "letsencrypt", "name", "email"}` (بی `name`، نام راه یا آدرس ماشین؛ تا سه دقیقه)، یا `{"use": "self"}`؛ با `"all": true` برای همه‌ی راه‌هایی که گواهی می‌گیرند. راه‌ها برمی‌گردند، هر کدام با `cert`: `source`، `names`، `issuer`، `not_after`، `for` (آنچه اپ می‌سنجد)، `fits`، `trusted`، `fingerprint` |

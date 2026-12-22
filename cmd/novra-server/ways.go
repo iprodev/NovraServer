@@ -120,7 +120,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	config := flags.String("config", server.DefaultFile, "")
 	var spec server.WaySpec
 	var obfs, plain, h3, allWays *bool
-	var peers *string
+	var peers, clean *string
 	var edit wayEdit
 	var relay relayFlags
 	switch sub {
@@ -138,6 +138,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		flags.StringVar(&spec.Zone, "zone", "", "")
 		flags.StringVar(&spec.Ports, "ports", "", "")
 		peers = flags.String("peers", "", "")
+		clean = flags.String("clean", "", "")
 		obfs = flags.Bool("obfs", false, "")
 		plain = flags.Bool("plain", false, "")
 		h3 = flags.Bool("http3", false, "")
@@ -208,7 +209,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	case "add":
 		spec.Type = strings.ToLower(flags.Arg(0))
 		spec.Obfs, spec.Plain, spec.HTTP3 = *obfs, *plain, *h3
-		spec.Peers = splitList(*peers)
+		spec.Peers, spec.Clean = splitList(*peers), splitList(*clean)
 		if !slices.Contains(server.WayTypes, spec.Type) {
 			return cli.Bad("a way to add is %s", strings.Join(server.WayTypes, ", "))
 		}
@@ -300,7 +301,7 @@ func printWays(w io.Writer, views []server.WayView) error {
 	for _, v := range views {
 		reach := v.Reach
 		if v.Host != "" {
-			reach += " (through the CDN)"
+			reach += " (through the CDN" + echSaid(v.ECH) + ")"
 		}
 		if v.Plain {
 			reach += " (plain HTTP, no TLS)"
@@ -321,6 +322,32 @@ func printWays(w io.Writer, views []server.WayView) error {
 		fmt.Fprintf(tw, "%d\t%s\t%s\t%s\t%s\n", v.N, v.Type, strings.Join(v.Sockets, ", "), reach, state)
 	}
 	return tw.Flush()
+}
+
+// echSaid says, for a way through a CDN, whether the CDN takes its name
+// encrypted, as its DNS record says; for one with several names, how many.
+// Nothing before the server has looked.
+func echSaid(names []server.ECHStatus) string {
+	on, failed := 0, 0
+	for _, st := range names {
+		switch st.State {
+		case server.ECHOn:
+			on++
+		case server.ECHFailed:
+			failed++
+		}
+	}
+	switch {
+	case len(names) == 0:
+		return ""
+	case on == len(names):
+		return ", ECH on"
+	case on > 0:
+		return fmt.Sprintf(", ECH on for %d of its %d names", on, len(names))
+	case failed > 0:
+		return ", ECH not known: its DNS record could not be looked up"
+	}
+	return ", ECH off"
 }
 
 // wayNumber finds a way by its number, or by its type where it is the
@@ -356,7 +383,7 @@ type wayEdit struct {
 }
 
 // The settings of a way ways set changes, by flag.
-var wayStrings = []string{"address", "name", "host", "path", "mode", "target", "server-names", "decoy", "fingerprint", "forms", "zone", "resolvers", "record", "ports", "ssh-user", "banner", "peers"}
+var wayStrings = []string{"address", "name", "host", "path", "mode", "target", "server-names", "decoy", "fingerprint", "forms", "zone", "resolvers", "record", "ports", "ssh-user", "banner", "peers", "clean"}
 
 func (e *wayEdit) flags(fs *flag.FlagSet) {
 	e.strings = map[string]*string{}
@@ -397,6 +424,7 @@ func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
 	req.Target, req.Decoy, req.Fingerprint, req.Zone = str("target"), str("decoy"), str("fingerprint"), str("zone")
 	req.Record, req.Ports, req.SSHUser, req.Banner = str("record"), str("ports"), str("ssh-user"), str("banner")
 	req.ServerNames, req.Forms, req.Resolvers, req.Peers = list("server-names"), list("forms"), list("resolvers"), list("peers")
+	req.Clean = list("clean")
 	if given["stealth"] {
 		req.Stealth = e.stealth
 	}
@@ -444,7 +472,9 @@ func cdnSteps(v server.WayView) string {
 	if ssl == "Flexible" {
 		b.WriteString(" (Flexible holds on 443 alone: on another port Cloudflare uses Full)")
 	}
-	b.WriteString(".")
+	b.WriteString(".\n")
+	b.WriteString("  SSL/TLS > Edge Certificates > Encrypted ClientHello (ECH): on (on a free plan it is): the links\n")
+	b.WriteString("  then have a way on which Cloudflare's name is seen, not yours.")
 	return b.String()
 }
 
