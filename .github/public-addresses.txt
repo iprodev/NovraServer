@@ -1,0 +1,7 @@
+# Public addresses that may stand in this repository (NovraCore's
+# scripts/check-names.py): well known services'. A server of ours or of a
+# user's, or anyone's own connection, never goes here: examples have
+# 192.0.2.0/24, 198.51.100.0/24, 203.0.113.0/24, 2001:db8::/32.
+
+1.1.1.1 1.0.0.1 8.8.8.8 8.8.4.4 9.9.9.9  # resolvers: Cloudflare, Google, Quad9
+1.2.3.0/24                               # made up, in examples of rules
