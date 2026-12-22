@@ -135,12 +135,12 @@ const usage = `usage:
   novra-server ways [list] | port N PORT | off N | on N | del N | check
   novra-server ways add tls|reality|xhttp|quic|webrtc|ssh|cdn|dns|turn [-port PORT] [-target SITE]
                     [-ssh-user NAME] [-host NAME] [-zone ZONE] [-ports A-B] [-obfs] [-plain]
-                    [-http3] [-peers A,B]
+                    [-http3] [-peers A,B] [-clean IP,IP]
   novra-server ways set N [-address HOST[:PORT]] [-name NAME] [-host NAME] [-path PATH]
                     [-mode M] [-target SITE] [-server-names A,B] [-decoy HOST:PORT]
-                    [-fingerprint F] [-forms whole,pieces,sni|whole,stun,dns] [-zone Z]
+                    [-fingerprint F] [-forms ech,whole,pieces,sni|whole,stun,dns] [-zone Z]
                     [-resolvers A,B] [-record R] [-stealth] [-ports A-B] [-obfs | -no-obfs] [-ssh-user U]
-                    [-banner B] [-new-secret] [-http3 | -no-http3] [-peers A,B]
+                    [-banner B] [-new-secret] [-http3 | -no-http3] [-peers A,B] [-clean IP,IP]
   novra-server ways relay N [add own | add -urls U,U (-username U -credential C | -secret S)
                     | add -cloudflare-key K -cloudflare-token T | del I]
   novra-server ways address [HOST [-ways]]
@@ -165,6 +165,12 @@ const usage = `usage:
       -forms on a QUIC way: what each port is sent first, each form a way
       of its own in the links: whole (nothing, alone if not given), stun
       (a STUN request, as a video call begins), dns (a DNS query).
+      -forms on a way through a CDN: ech as well, the name encrypted, so
+      that the CDN's own is seen on the way; it is in the links, first,
+      where the name's DNS record says the CDN takes it so (list says
+      whether it does), unless -forms leaves it out.
+      -clean, on a way through a CDN (cdn, or xhttp with -host): addresses
+      of the CDN that clients try before its name.
       address: where clients reach this machine (a name, which may point
       to IPv4 and IPv6 both, or an address), for the ways added later, and
       with -ways for every way there is.

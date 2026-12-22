@@ -222,6 +222,14 @@ the app opens the channel with its own browser's WebRTC (its WebView), so
 every packet is Chrome's; elsewhere the client sets it up as Chrome does.
 Open the UDP port.
 
+The ways through a CDN (`-cdn`, and XHTTP with a host) also come in the
+links with the server's name encrypted (ECH), where the CDN takes it so: on
+the way only the CDN's own name is seen (`cloudflare-ech.com`, for every site
+behind Cloudflare). The server looks it up each hour in the name's DNS HTTPS
+record, and `ways list` says what it found; at Cloudflare it is under SSL/TLS
+› Edge Certificates › Encrypted ClientHello, on by itself on a free plan. A
+network may stop ECH too, so the plain ways stay in the links beside it.
+
 An XHTTP way can also go without TLS: `novra-server ways add xhttp -plain`
 (or the panel) puts one on port 80, or another port of plain web sites if
 that is taken. A filter that stops TLS to the server but lets plain web
@@ -560,8 +568,8 @@ what a panel can be built on.
 | `DELETE /api/users/NAME` | remove a user |
 | `POST /api/users/batch` | many changes at once, the file written once: `{"add": [users as POST takes them], "change": [{"name", …as PATCH takes it}], "delete": ["NAME", …]}`, at most 20,000; each is made or turned down on its own, and said: `{"results": [{"op", "name", "ok", "error", "user"}]}`. NovraPanel sends its changes this way |
 | `GET /api/users/NAME/link` | the link (409 while the server has no way in) |
-| `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off` |
-| `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: a CDN way's clean IPs, which links have apps try before the CDN's name; `settings`: what `PATCH` takes, given at once); on a free port of those usual for its type if no `port`; it serves at once |
+| `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off`; for a way through a CDN, `ech`: for each of its names, whether the CDN takes it encrypted (`on`, `off` or `lookup_failed`) |
+| `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: clean IPs of the CDN of a way through one, which links have apps try before the CDN's name; `settings`: what `PATCH` takes, given at once); on a free port of those usual for its type if no `port`; it serves at once |
 | `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `clean`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`, `http3`, `peers`, `relays`) |
 | `DELETE /api/inbounds/N` | take way N away |
 | `PUT /api/inbounds/N/certificate` | way N's certificate: `{"use": "files", "certificate", "key"}` (PEM, the chain after the certificate; kept in `own-certs/`), `{"use": "letsencrypt", "name", "email"}` (the way's name, or the machine's address, when no `name`; up to three minutes), or `{"use": "self"}`; `"all": true` for every way that takes one. The ways come back, each with its `cert`: `source`, `names`, `issuer`, `not_after`, `for` (what the apps check), `fits`, `trusted`, `fingerprint` |
