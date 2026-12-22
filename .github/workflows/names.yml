@@ -1,0 +1,21 @@
+name: names
+
+# This repository is public: no address of a real server or connection, no
+# link of a server's, and none of our domains is to be in it. NovraCore's
+# workflow of the same name says how it is looked for; our names come from
+# this repository's secret OUR_NAMES (Settings, Secrets and variables,
+# Actions), space or newline between.
+on:
+  push:
+    branches: ["**"]
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+
+permissions:
+  contents: read
+
+jobs:
+  names:
+    uses: iprodev/NovraCore/.github/workflows/names.yml@main
+    secrets:
+      OUR_NAMES: ${{ secrets.OUR_NAMES }}
