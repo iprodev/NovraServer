@@ -334,6 +334,7 @@ novra-server ways check              # fails if a way cannot listen
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # change a way's settings
 novra-server ways add webrtc         # a WebRTC way, on UDP 7882 or another that is free
 novra-server ways add scrambled      # experimental: TCP scrambled as the QUIC way is, random from the first byte to the last, on a port at random
+novra-server ways set 5 -forms whole,uneven   # scrambled way 5 in its second form too: a first packet that does not look random (off unless asked for)
 novra-server ways add turn           # a TURN relay, on UDP and TCP 3478, for WebRTC ways
 novra-server ways relay 4 add own    # WebRTC way 4 reached through this server's TURN way too
 novra-server ways relay 4 add -cloudflare-key ID -cloudflare-token TOKEN   # and through Cloudflare's TURN

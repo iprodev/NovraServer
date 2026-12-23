@@ -138,7 +138,8 @@ const usage = `usage:
                     [-http3] [-peers A,B] [-clean IP,IP]
   novra-server ways set N [-address HOST[:PORT]] [-name NAME] [-host NAME] [-path PATH]
                     [-mode M] [-target SITE] [-server-names A,B] [-decoy HOST:PORT]
-                    [-fingerprint F] [-forms ech,whole,pieces,sni|whole,stun,dns] [-zone Z]
+                    [-fingerprint F] [-forms ech,whole,pieces,sni|whole,stun,dns|whole,uneven]
+                    [-zone Z]
                     [-resolvers A,B] [-record R] [-stealth] [-ports A-B] [-obfs | -no-obfs] [-ssh-user U]
                     [-banner B] [-new-secret] [-http3 | -no-http3] [-peers A,B] [-clean IP,IP]
   novra-server ways relay N [add own | add -urls U,U (-username U -credential C | -secret S)
@@ -169,6 +170,13 @@ const usage = `usage:
       -forms on a QUIC way: what each port is sent first, each form a way
       of its own in the links: whole (nothing, alone if not given), stun
       (a STUN request, as a video call begins), dns (a DNS query).
+      -forms on a scrambled way: whole (its first form, all of it random;
+      alone if not given), uneven (its second: the first packet has few of
+      its bits set, or many, where what is random has half, for a filter
+      that stops what looks random, as China's was seen to). The server
+      reads both on the one port; for China give uneven a way of its own,
+      for there a port where one connection was stopped stays shut to that
+      client for some minutes.
       -forms on a way through a CDN: ech as well, the name encrypted, so
       that the CDN's own is seen on the way; it is in the links, first,
       where the name's DNS record says the CDN takes it so (list says
