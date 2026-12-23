@@ -333,10 +333,11 @@ novra-server ways off 3              # and on, del
 novra-server ways check              # fails if a way cannot listen
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # change a way's settings
 novra-server ways add webrtc         # a WebRTC way, on UDP 7882 or another that is free
+novra-server ways add scrambled      # experimental: TCP scrambled as the QUIC way is, random from the first byte to the last, on a port at random
 novra-server ways add turn           # a TURN relay, on UDP and TCP 3478, for WebRTC ways
 novra-server ways relay 4 add own    # WebRTC way 4 reached through this server's TURN way too
 novra-server ways relay 4 add -cloudflare-key ID -cloudflare-token TOKEN   # and through Cloudflare's TURN
-novra-server ways set 3 -new-secret  # a new password for an SSH way (a WebRTC way: a new ICE name and password)
+novra-server ways set 3 -new-secret  # a new password for an SSH way (a WebRTC way: a new ICE name and password; a scrambled one: a new secret)
 novra-server ways address vpn.example.org -ways   # every way reached there
 ```
 

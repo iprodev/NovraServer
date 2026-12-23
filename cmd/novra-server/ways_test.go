@@ -499,6 +499,41 @@ func TestWaysSetAndDevices(t *testing.T) {
 	}
 }
 
+// The scrambled way, there only when added: on a port at random, its secret
+// in the link, and given a new one.
+func TestScrambledWay(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-no-tls", "-user", "hemn", "-api", "off", "-ssh", "-ssh-listen", ":2222")
+	if status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	if status, out, stderr := execute("ways", "add", "scrambled", "-config", config); status != 0 || !strings.Contains(out, "Added scrambled on tcp :") {
+		t.Fatalf("ways add scrambled: %d %s %s", status, out, stderr)
+	}
+	f, err := server.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	w := f.Inbounds[1]
+	if w.Type != server.InboundScrambled || w.Listen == "" || w.Secret == "" || w.Address != "203.0.113.7"+w.Listen {
+		t.Errorf("scrambled: %+v", w)
+	}
+	status, out, stderr := execute("user", "show", "hemn", "-config", config)
+	if status != 0 {
+		t.Fatalf("user show: %d %s", status, stderr)
+	}
+	if names := sessionsOf(t, linkIn(t, out)); names != "ssh scrambled" {
+		t.Errorf("the link's ways: %s", names)
+	}
+	if status, _, stderr := execute("ways", "set", "2", "-new-secret", "-config", config); status != 0 {
+		t.Fatalf("ways set -new-secret: %d %s", status, stderr)
+	}
+	f, _ = server.ReadFile(config)
+	if s := f.Inbounds[1].Secret; s == "" || s == w.Secret {
+		t.Error("no new secret")
+	}
+}
+
 // The WebRTC way, as init writes it and ways add adds it: on UDP 7882,
 // with an ICE name and password, its certificate beside the file and its
 // fingerprint in the link.

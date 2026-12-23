@@ -342,6 +342,7 @@ novra-server ways off 3              # و on و del
 novra-server ways check              # اگر راهی نتواند گوش بدهد خطا می‌دهد
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # تغییر تنظیمات یک راه
 novra-server ways add webrtc         # راه WebRTC، روی UDP ۷۸۸۲ یا پورت آزاد دیگری
+novra-server ways add scrambled      # آزمایشی: TCP درهم، مثل راه QUIC درهم، از بایت اول تا آخر تصادفی، روی پورتی به قرعه
 novra-server ways add turn           # رله‌ی TURN، روی UDP و TCP ۳۴۷۸، برای راه‌های WebRTC
 novra-server ways relay 4 add own    # راه WebRTC شماره‌ی ۴ از راه رله‌ی TURN همین سرور هم
 novra-server ways relay 4 add -cloudflare-key ID -cloudflare-token TOKEN   # و از راه TURN کلادفلر
