@@ -532,6 +532,16 @@ func TestScrambledWay(t *testing.T) {
 	if s := f.Inbounds[1].Secret; s == "" || s == w.Secret {
 		t.Error("no new secret")
 	}
+	// Its second form is a way of its own in the link, once asked for.
+	if status, _, stderr := execute("ways", "set", "2", "-forms", "whole,uneven", "-config", config); status != 0 {
+		t.Fatalf("ways set -forms: %d %s", status, stderr)
+	}
+	if _, out, _ := execute("user", "show", "hemn", "-config", config); sessionsOf(t, linkIn(t, out)) != "ssh scrambled scrambled" {
+		t.Errorf("the link's ways in both forms: %s", sessionsOf(t, linkIn(t, out)))
+	}
+	if status, _, _ := execute("ways", "set", "2", "-forms", "stun", "-config", config); status == 0 {
+		t.Error("a form of QUIC's was taken")
+	}
 }
 
 // The WebRTC way, as init writes it and ways add adds it: on UDP 7882,
