@@ -230,6 +230,19 @@ record, and `ways list` says what it found; at Cloudflare it is under SSL/TLS
 › Edge Certificates › Encrypted ClientHello, on by itself on a free plan. A
 network may stop ECH too, so the plain ways stay in the links beside it.
 
+A way through a CDN over a WebSocket (`-cdn`) has two more forms, for a
+network that stops a connection by the name it shows (apps on core v0.83.0):
+`decoy`, where the network sees another site's name first, in a message that
+goes far enough to pass the filter and not to the server (from Android and
+Linux), and `oob`, where a byte of the name is marked urgent. An app tries
+them only where a connection that showed its own name was cut, or stopped
+after its first packets, and keeps what gets through on each network.
+`ways set N -forms` leaves them out. The names that are shown, clean
+addresses, how far the other name goes and the forms' order come with the
+app, and can be set for all of a server's users, or for one network alone:
+`"cdn"` in the file, `PUT /api/cdn`, or NovraPanel (*Settings › Ways through
+a CDN*).
+
 An XHTTP way can also go without TLS: `novra-server ways add xhttp -plain`
 (or the panel) puts one on port 80, or another port of plain web sites if
 that is taken. A filter that stops TLS to the server but lets plain web
@@ -543,6 +556,15 @@ installer runs) and read by `novra-server run`:
 - `address` is where clients reach the machine, its public address or
   name: the ways added later are reached there. Without it the ways' own
   addresses say it.
+- `cdn` is what links give of how the ways through a CDN over a WebSocket
+  begin: `names`, shown in the place of the server's own; `clean`, addresses
+  of the CDN tried first; `ttl`, how many routers a message with another name
+  goes through (measured by the app if not given); `forms`, those used, in
+  their order (`whole`, `decoy`, `oob`, `ech`, `pieces`, `sni`); and `by`, the
+  same for one network alone, by a mobile network's code (`432-11`), a
+  provider's number (`AS64500`) or a country's code (`IR`), the nearest
+  first. What is left out is what comes with the app, and what a user set in
+  their own app goes before it.
 - `api` is the management API (below); `state` the file where what users
   used is kept (`/var/lib/novra-server/state.json`); `log` is `debug`,
   `info` or `warn`; `key_file` the server's key (`server.key` beside the
@@ -583,6 +605,7 @@ what a panel can be built on.
 | `PUT /api/log` | `{"level": "debug"}` (`info`, `warn`, `error`) and/or `{"max_mb": 50}` (1 to 1000): the log's level, and how many MB `novra-server.log` beside the state and the one before it may hold together (20 by default), at once and in the file |
 | `GET /api/limits`, `PUT /api/limits` | `{"streams": 1024, "idle_s": 300}`: how many of its applications' connections a device's connection to the server may have open (more are refused at once), and after how many seconds unused a connection is ended; -1 for no limit |
 | `POST /api/restart` | the server stops and systemd starts it again (409 where it is not run by systemd) |
+| `GET`, `PUT /api/cdn` | how the ways through a CDN begin, as `"cdn"` in the file: `{"names", "clean", "ttl", "forms", "by": {"432-11": {…}}}`. The links have it at once, and so have the apps that are connected, with the server's ways |
 | `GET`, `PUT /api/routing` | the routing |
 | `POST /api/reload` | read the file again |
 | `GET /api/reports?after=` | how the ways did for the apps that connected: each report numbered (`seq`), with its time, user, country, the app's mobile network, the provider of its network (`asn`, `isp`) and every way it tried: whether it connected, what became of it then (`fate`: `healthy`, `choked` by the network, or not known), how long it lived, and the packets and kilobytes each way, and of a QUIC way how often it went on over another of the server's ports (`moves`), how many of those the network had stopped (`stops`) and after how many packets each (`stops_at`); those after the number `after`, or after the time `since` (RFC 3339); the last 5,000 are kept in `reports.json` beside the state file, never the address they came from |
