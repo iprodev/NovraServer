@@ -138,7 +138,7 @@ const usage = `usage:
                     [-http3] [-peers A,B] [-clean IP,IP]
   novra-server ways set N [-address HOST[:PORT]] [-name NAME] [-host NAME] [-path PATH]
                     [-mode M] [-target SITE] [-server-names A,B] [-decoy HOST:PORT]
-                    [-fingerprint F] [-forms ech,whole,pieces,sni|whole,stun,dns|whole,uneven]
+                    [-fingerprint F] [-forms ech,whole,pieces,sni,decoy,oob|whole,stun,dns|whole,uneven]
                     [-zone Z]
                     [-resolvers A,B] [-record R] [-stealth] [-ports A-B] [-obfs | -no-obfs] [-ssh-user U]
                     [-banner B] [-new-secret] [-http3 | -no-http3] [-peers A,B] [-clean IP,IP]
@@ -178,9 +178,15 @@ const usage = `usage:
       for there a port where one connection was stopped stays shut to that
       client for some minutes.
       -forms on a way through a CDN: ech as well, the name encrypted, so
-      that the CDN's own is seen on the way; it is in the links, first,
-      where the name's DNS record says the CDN takes it so (list says
-      whether it does), unless -forms leaves it out.
+      that the CDN's own is seen on the way; it is in the links where the
+      name's DNS record says the CDN takes it so (list says whether it
+      does), unless -forms leaves it out. On one over a WebSocket (cdn)
+      decoy and oob too, for a network that stops a connection by the name
+      it shows: another name seen first, in a message that does not reach
+      the server, and a byte of the name marked urgent. Apps try them only
+      where the network stopped the way; both are in the links unless
+      -forms leaves them out. Which names, and more, is "cdn" in the file
+      (NovraPanel sets it: Settings, Ways through a CDN).
       -clean, on a way through a CDN (cdn, or xhttp with -host): addresses
       of the CDN that clients try before its name.
       address: where clients reach this machine (a name, which may point
