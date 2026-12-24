@@ -290,6 +290,7 @@ func TestRoutingThroughTheAPI(t *testing.T) {
 		if c, _ := runningAPI(ctx, config, s.File()); c != nil {
 			break
 		}
+		time.Sleep(20 * time.Millisecond)
 	}
 	if status, _, stderr := execute("routing", "default", "block", "-config", config); status != 0 || strings.Contains(stderr, "reload") {
 		t.Fatalf("routing default: %d %s", status, stderr)
