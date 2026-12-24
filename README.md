@@ -230,8 +230,8 @@ record, and `ways list` says what it found; at Cloudflare it is under SSL/TLS
 › Edge Certificates › Encrypted ClientHello, on by itself on a free plan. A
 network may stop ECH too, so the plain ways stay in the links beside it.
 
-A way through a CDN over a WebSocket (`-cdn`) has two more forms, for a
-network that stops a connection by the name it shows (apps on core v0.83.0):
+A way through a CDN has two more forms, for a network that stops a
+connection by the name it shows (apps on core v0.83.0; XHTTP's from v0.84.0 on):
 `decoy`, where the network sees another site's name first, in a message that
 goes far enough to pass the filter and not to the server (from Android and
 Linux), and `oob`, where a byte of the name is marked urgent. An app tries
@@ -379,10 +379,10 @@ WebView; other clients use their own TURN client, as Chrome's.
 An XHTTP way over TLS can offer HTTP/3 as well (`-http3`): it listens on
 its port over UDP too, and tells the browsers that ask over TCP so
 (`Alt-Svc`), as a site that offers HTTP/3 does. Links get a way over
-HTTP/3 beside the others; on Android, the app's Chrome network stack takes
-it over UDP where UDP gets through and over TCP where not. Open the port
-over UDP as well. Through a CDN, it is the CDN that is reached over
-HTTP/3. Apps and NovraPanel call the XHTTP ways by what they speak:
+HTTP/3 beside the others, twice: with STUN first, as a call begins, for a
+filter that stops what begins as QUIC (apps on core v0.84.0), and without.
+Open the port over UDP as well. Through a CDN, it is the CDN that is reached
+over HTTP/3. Apps and NovraPanel call the XHTTP ways by what they speak:
 HTTP/2, HTTP/3, and HTTP for the one without TLS.
 
 Through the running server's API, a change takes effect at once: a new way
@@ -468,8 +468,7 @@ itself, and the links pin its key. That always works, but whoever connects
 to the port sees a certificate no authority signed, which no ordinary site
 has. A certificate an authority signed makes the way answer like any web
 site; the links then carry no pin, and the apps check it as a browser
-does. One is needed, too, for the app's Chrome network stack (Cronet) on
-XHTTP ways, and for a CDN's strict mode.
+does. One is needed, too, for a CDN's strict mode.
 
 1. **For a domain name.** Point the name's A record at the server, then
    `novra-server cert get vpn.example.com -use all`. Or in NovraPanel: the
@@ -556,11 +555,11 @@ installer runs) and read by `novra-server run`:
 - `address` is where clients reach the machine, its public address or
   name: the ways added later are reached there. Without it the ways' own
   addresses say it.
-- `cdn` is what links give of how the ways through a CDN over a WebSocket
-  begin: `names`, shown in the place of the server's own; `clean`, addresses
-  of the CDN tried first; `ttl`, how many routers a message with another name
-  goes through (measured by the app if not given); `forms`, those used, in
-  their order (`whole`, `decoy`, `oob`, `ech`, `pieces`, `sni`); and `by`, the
+- `cdn` is what links give of how the ways through a CDN begin: `names`,
+  shown in the place of the server's own; `clean`, addresses of the CDN
+  tried first; `ttl`, how many routers a message with another name goes
+  through (measured by the app if not given); `forms`, those used, in their
+  order (`whole`, `decoy`, `oob`, `ech`, `pieces`, `sni`); and `by`, the
   same for one network alone, by a mobile network's code (`432-11`), a
   provider's number (`AS64500`) or a country's code (`IR`), the nearest
   first. What is left out is what comes with the app, and what a user set in
