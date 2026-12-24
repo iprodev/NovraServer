@@ -555,10 +555,11 @@ installer runs) and read by `novra-server run`:
 - `address` is where clients reach the machine, its public address or
   name: the ways added later are reached there. Without it the ways' own
   addresses say it.
-- `cdn` is what links give of how the ways through a CDN begin: `names`, shown in the place of the server's own; `clean`, addresses
-  of the CDN tried first; `ttl`, how many routers a message with another name
-  goes through (measured by the app if not given); `forms`, those used, in
-  their order (`whole`, `decoy`, `oob`, `ech`, `pieces`, `sni`); and `by`, the
+- `cdn` is what links give of how the ways through a CDN begin: `names`,
+  shown in the place of the server's own; `clean`, addresses of the CDN
+  tried first; `ttl`, how many routers a message with another name goes
+  through (measured by the app if not given); `forms`, those used, in their
+  order (`whole`, `decoy`, `oob`, `ech`, `pieces`, `sni`); and `by`, the
   same for one network alone, by a mobile network's code (`432-11`), a
   provider's number (`AS64500`) or a country's code (`IR`), the nearest
   first. What is left out is what comes with the app, and what a user set in
