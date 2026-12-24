@@ -180,10 +180,10 @@ const usage = `usage:
       -forms on a way through a CDN: ech as well, the name encrypted, so
       that the CDN's own is seen on the way; it is in the links where the
       name's DNS record says the CDN takes it so (list says whether it
-      does), unless -forms leaves it out. On one over a WebSocket (cdn)
-      decoy and oob too, for a network that stops a connection by the name
-      it shows: another name seen first, in a message that does not reach
-      the server, and a byte of the name marked urgent. Apps try them only
+      does), unless -forms leaves it out. And decoy and oob, for a network
+      that stops a connection by the name it shows: another name seen
+      first, in a message that does not reach the server, and a byte of the
+      name marked urgent. Apps try them only
       where the network stopped the way; both are in the links unless
       -forms leaves them out. Which names, and more, is "cdn" in the file
       (NovraPanel sets it: Settings, Ways through a CDN).
