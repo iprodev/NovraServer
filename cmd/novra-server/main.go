@@ -138,7 +138,7 @@ const usage = `usage:
                     [-http3] [-peers A,B] [-clean IP,IP]
   novra-server ways set N [-address HOST[:PORT]] [-name NAME] [-host NAME] [-path PATH]
                     [-mode M] [-target SITE] [-server-names A,B] [-decoy HOST:PORT]
-                    [-fingerprint F] [-forms ech,whole,pieces,sni,decoy,oob|whole,stun,dns|whole,uneven]
+                    [-fingerprint F] [-forms ech,whole,pieces,sni,decoy,oob,split,disorder,records|whole,stun,dns|whole,uneven]
                     [-zone Z]
                     [-resolvers A,B] [-record R] [-stealth] [-ports A-B] [-obfs | -no-obfs] [-ssh-user U]
                     [-banner B] [-new-secret] [-http3 | -no-http3] [-peers A,B] [-clean IP,IP]
@@ -180,12 +180,19 @@ const usage = `usage:
       -forms on a way through a CDN: ech as well, the name encrypted, so
       that the CDN's own is seen on the way; it is in the links where the
       name's DNS record says the CDN takes it so (list says whether it
-      does), unless -forms leaves it out. And decoy and oob, for a network
-      that stops a connection by the name it shows: another name seen
-      first, in a message that does not reach the server, and a byte of the
-      name marked urgent. Apps try them only where the network stopped the
-      way; both are in the links unless -forms leaves them out. Which names, and more, is "cdn" in the file
+      does), unless -forms leaves it out. And five for a network that stops
+      a connection by the name it shows: decoy, another name seen first, in
+      a message that does not reach the server; oob, a byte of the name
+      marked urgent; and, for a filter that does not put the first message
+      together as the server does, split, its first two bytes in a packet of
+      their own, disorder, its beginning lost on the way and sent again
+      after the rest, and records, in two records of TLS. Apps try them only
+      where the network stopped the way; all are in the links unless -forms
+      leaves them out. Which names, and more, is "cdn" in the file
       (NovraPanel sets it: Settings, Ways through a CDN).
+      -forms on a way over TLS straight to the server (tls, reality, xhttp):
+      whole, pieces and sni if not given; split, disorder and records too,
+      where they are named.
       -clean, on a way through a CDN (cdn, or xhttp with -host): addresses
       of the CDN that clients try before its name.
       address: where clients reach this machine (a name, which may point
