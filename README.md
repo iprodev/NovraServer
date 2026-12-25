@@ -243,13 +243,19 @@ rest (not from Windows); and `records`, in two records of TLS, five
 bytes in the first. An app tries them only where a connection that
 showed its own name was cut, answered with a page of the filter's, or
 stopped after its first packets, and keeps what gets through on each
-network. `ways set N -forms` leaves them out, and gives a TLS, reality
-or XHTTP way straight to the server the last three, which it does not
-have by itself. The names that are shown, clean addresses, how far the
-other name goes, where the message is cut and the forms' order come with
-the app, and can be set for all of a server's users, or for one network
-alone: `"cdn"` in the file, `PUT /api/cdn`, or NovraPanel (*Settings ›
-Ways through a CDN*).
+network. A TLS way, and an XHTTP way straight to the server, have them
+all too, for apps on core v0.87.0 (older ones go on with the forms they
+know): what is stopped at the CDN says nothing of them, nor they of it,
+and where the server itself goes silent the app tries the other ways
+before them. A way that has no name to show, reached at an address, has
+those that are not about one. A reality way, which shows another site's
+name, has the last three where it is given them. `ways set N -forms`
+leaves them out, or gives them. The names that are shown, clean
+addresses, how far the other name goes to the CDN (to the server itself
+the app measures it), where the message is cut and the forms' order come
+with the app, and can be set for all of a server's users, or for one
+network alone: `"cdn"` in the file, `PUT /api/cdn`, or NovraPanel
+(*Settings › CDN and TLS ways*).
 
 An XHTTP way can also go without TLS: `novra-server ways add xhttp -plain`
 (or the panel) puts one on port 80, or another port of plain web sites if
@@ -568,10 +574,12 @@ installer runs) and read by `novra-server run`:
 - `address` is where clients reach the machine, its public address or
   name: the ways added later are reached there. Without it the ways' own
   addresses say it.
-- `cdn` is what links give of how the ways through a CDN begin: `names`,
+- `cdn` is what links give of how the ways through a CDN, and those
+  straight to the server over TLS, begin: `names`,
   shown in the place of the server's own; `clean`, addresses of the CDN
   tried first; `ttl`, how many routers a message with another name goes
-  through (measured by the app if not given); `split`, after how many
+  through on the way to the CDN (measured by the app if not given, as it
+  always is to the server itself); `split`, after how many
   bytes the form of that name cuts, 1 to 4; `record`, how many bytes the
   first of the two `records` has, 1 to 64; `forms`, those used, in their
   order (`whole`, `decoy`, `oob`, `split`, `disorder`, `records`, `ech`,
@@ -620,7 +628,7 @@ what a panel can be built on.
 | `PUT /api/log` | `{"level": "debug"}` (`info`, `warn`, `error`) and/or `{"max_mb": 50}` (1 to 1000): the log's level, and how many MB `novra-server.log` beside the state and the one before it may hold together (20 by default), at once and in the file |
 | `GET /api/limits`, `PUT /api/limits` | `{"streams": 1024, "idle_s": 300}`: how many of its applications' connections a device's connection to the server may have open (more are refused at once), and after how many seconds unused a connection is ended; -1 for no limit |
 | `POST /api/restart` | the server stops and systemd starts it again (409 where it is not run by systemd) |
-| `GET`, `PUT /api/cdn` | how the ways through a CDN begin, as `"cdn"` in the file: `{"names", "clean", "ttl", "forms", "by": {"432-11": {…}}}`. The links have it at once, and so have the apps that are connected, with the server's ways |
+| `GET`, `PUT /api/cdn` | how the ways through a CDN and over TLS begin, as `"cdn"` in the file: `{"names", "clean", "ttl", "forms", "by": {"432-11": {…}}}`. The links have it at once, and so have the apps that are connected, with the server's ways |
 | `GET`, `PUT /api/routing` | the routing |
 | `POST /api/reload` | read the file again |
 | `GET /api/reports?after=` | how the ways did for the apps that connected: each report numbered (`seq`), with its time, user, country, the app's mobile network, the provider of its network (`asn`, `isp`) and every way it tried: whether it connected, what became of it then (`fate`: `healthy`, `choked` by the network, or not known), how long it lived, and the packets and kilobytes each way, and of a QUIC way how often it went on over another of the server's ports (`moves`), how many of those the network had stopped (`stops`) and after how many packets each (`stops_at`); those after the number `after`, or after the time `since` (RFC 3339); the last 5,000 are kept in `reports.json` beside the state file, never the address they came from |
