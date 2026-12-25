@@ -244,7 +244,7 @@ func TestInitEveryWay(t *testing.T) {
 	// and in tiny pieces over the name; the TLS way, known by its
 	// address and no name, sends none to cut (core v0.52.0); the CDN's also
 	// behind another name and with an urgent byte (core v0.83.0), and in two
-	// pieces (core v0.87.0).
+	// pieces (core v0.86.0).
 	var ways []string
 	for _, c := range p.Chains {
 		ways = append(ways, c.Stages())

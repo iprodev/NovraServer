@@ -235,7 +235,7 @@ connection by the name it shows (apps on core v0.83.0; XHTTP's from
 v0.84.0 on): `decoy`, where the network sees another site's name first,
 in a message that goes far enough to pass the filter and not to the
 server (from Android and Linux), and `oob`, where a byte of the name is
-marked urgent. Apps on core v0.87.0 know three more, for a filter that
+marked urgent. Apps on core v0.86.0 know three more, for a filter that
 does not put the first message together again as the server does:
 `split`, its first two bytes in a packet of their own; `disorder`, cut
 in the name, with the beginning lost on the way and sent again after the
