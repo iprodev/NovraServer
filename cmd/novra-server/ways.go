@@ -380,6 +380,7 @@ type wayEdit struct {
 	strings                          map[string]*string
 	stealth, obfs, noObfs, newSecret *bool
 	h3, noH3                         *bool
+	direct, noDirect                 *bool
 }
 
 // The settings of a way ways set changes, by flag.
@@ -396,6 +397,8 @@ func (e *wayEdit) flags(fs *flag.FlagSet) {
 	e.newSecret = fs.Bool("new-secret", false, "")
 	e.h3 = fs.Bool("http3", false, "")
 	e.noH3 = fs.Bool("no-http3", false, "")
+	e.direct = fs.Bool("direct", false, "")
+	e.noDirect = fs.Bool("no-direct", false, "")
 }
 
 func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
@@ -441,6 +444,13 @@ func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
 	if *e.h3 || *e.noH3 {
 		on := *e.h3
 		req.HTTP3 = &on
+	}
+	if *e.direct && *e.noDirect {
+		return req, cli.Bad("give -direct or -no-direct, not both")
+	}
+	if *e.direct || *e.noDirect {
+		on := *e.direct
+		req.Direct = &on
 	}
 	req.NewSecret = *e.newSecret
 	if len(given) == 0 || (len(given) == 1 && given["config"]) {

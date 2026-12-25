@@ -211,8 +211,32 @@ func TestWays(t *testing.T) {
 	if f, _ := server.ReadFile(config); f.Inbounds[4].HTTP3 {
 		t.Error("-no-http3 left it on")
 	}
+	// Whether links have clients ask the server itself is for a DNS way alone.
+	if status, _, _ := execute("ways", "set", "5", "-no-direct", "-config", config); status == 0 {
+		t.Error("-no-direct on a way that is not DNS")
+	}
+	if status, _, stderr := execute("ways", "del", "5", "-config", config); status != 0 {
+		t.Fatalf("ways del 5: %s", stderr)
+	}
+	if status, _, stderr := execute("ways", "add", "dns", "-zone", "t.example.test", "-config", config); status != 0 {
+		t.Fatalf("ways add dns: %s", stderr)
+	}
+	if f, _ := server.ReadFile(config); f.Inbounds[4].Direct != nil {
+		t.Errorf("a DNS way as it is added: %v", *f.Inbounds[4].Direct)
+	}
+	for flag, on := range map[string]bool{"-no-direct": false, "-direct": true} {
+		if status, _, stderr := execute("ways", "set", "5", flag, "-config", config); status != 0 {
+			t.Fatalf("ways set %s: %s", flag, stderr)
+		}
+		if f, _ := server.ReadFile(config); f.Inbounds[4].Direct == nil || *f.Inbounds[4].Direct != on {
+			t.Errorf("after %s: %v", flag, f.Inbounds[4].Direct)
+		}
+	}
+	if status, _, _ := execute("ways", "set", "5", "-direct", "-no-direct", "-config", config); status == 0 {
+		t.Error("-direct and -no-direct")
+	}
 	if status, _, _ := execute("ways", "del", "5", "-config", config); status != 0 {
-		t.Fatal("ways del 5")
+		t.Fatal("ways del 5, DNS")
 	}
 	if status, _, _ := execute("ways", "del", "4", "-config", config); status != 0 {
 		t.Fatal("ways del 4")
