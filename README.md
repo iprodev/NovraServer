@@ -546,6 +546,11 @@ installer runs) and read by `novra-server run`:
   times an hour: the app's test of whether a kind of way it put behind DNS
   carries again (core v0.72.0); keyless clients, and a seventh request
   within the hour, are refused.
+  Each connection an app of a known user makes is filled with 64 KiB before
+  it is used, so that one a network stops after its first packets is not
+  taken; where a network stopped one soon after that, an app on core v0.85.0
+  asks for 128 or 256 KiB (core v0.78.0, and v0.85.0 on the server, for more
+  than 64). None of it counts against the user's quota.
 - `keyless` lets in clients without a user key: links made before users
   existed. Their traffic is counted as `keyless`.
 - `exit` is what is done with each connection (below). Plain DNS that
