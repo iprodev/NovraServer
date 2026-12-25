@@ -189,10 +189,12 @@ const usage = `usage:
       after the rest, and records, in two records of TLS. Apps try them only
       where the network stopped the way; all are in the links unless -forms
       leaves them out. Which names, and more, is "cdn" in the file
-      (NovraPanel sets it: Settings, Ways through a CDN).
-      -forms on a way over TLS straight to the server (tls, reality, xhttp):
-      whole, pieces and sni if not given; split, disorder and records too,
-      where they are named.
+      (NovraPanel sets it: Settings, CDN and TLS ways).
+      -forms on a way over TLS straight to the server (tls, xhttp): the same,
+      but for ech; without a name to show (-name, or an address that is
+      one) those that are not about it: whole, split, records, pieces.
+      -forms on reality: whole, pieces and sni if not given; split, disorder
+      and records too, where they are named.
       -clean, on a way through a CDN (cdn, or xhttp with -host): addresses
       of the CDN that clients try before its name.
       address: where clients reach this machine (a name, which may point

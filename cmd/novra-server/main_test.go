@@ -241,18 +241,20 @@ func TestInitEveryWay(t *testing.T) {
 	u, _ := f.User("hemn")
 	p, err := server.UserProfile(f, pub, nil, nil, &u)
 	// Each way over TLS in its forms: the handshake whole, in pieces,
-	// and in tiny pieces over the name; the TLS way, known by its
-	// address and no name, sends none to cut (core v0.52.0); the CDN's also
-	// behind another name and with an urgent byte (core v0.83.0), and in two
-	// pieces (core v0.86.0).
+	// and in tiny pieces over the name; the CDN's also behind another name and
+	// with an urgent byte (core v0.83.0), and in two pieces (core v0.86.0), and so
+	// the TLS way (core v0.87.0), which, known by its address and no name, has none
+	// that is about one.
 	var ways []string
 	for _, c := range p.Chains {
 		ways = append(ways, c.Stages())
 	}
-	if err != nil || len(ways) != 14 || ways[2] != "relay > reality:whole > direct" || ways[6] != "relay > cdn:decoy > direct" ||
-		ways[7] != "relay > cdn:oob > direct" || ways[8] != "relay > cdn:split > direct" || ways[9] != "relay > cdn:disorder > direct" ||
-		ways[10] != "relay > cdn:records > direct" || ways[13] != "relay > quic > direct" {
-		t.Errorf("the link's ways: %q, %v", ways, err)
+	want := "tls:whole tls:split tls:records tls:pieces reality:whole reality:pieces reality:sni " +
+		"cdn:whole cdn:decoy cdn:oob cdn:split cdn:disorder cdn:records cdn:pieces cdn:sni quic"
+	for i, w := range strings.Fields(want) {
+		if err != nil || len(ways) != len(strings.Fields(want)) || ways[i] != "relay > "+w+" > direct" {
+			t.Fatalf("the link's ways: %q, %v", ways, err)
+		}
 	}
 
 	// Reality alone takes port 443.
