@@ -230,18 +230,26 @@ record, and `ways list` says what it found; at Cloudflare it is under SSL/TLS
 › Edge Certificates › Encrypted ClientHello, on by itself on a free plan. A
 network may stop ECH too, so the plain ways stay in the links beside it.
 
-A way through a CDN has two more forms, for a network that stops a
-connection by the name it shows (apps on core v0.83.0; XHTTP's from v0.84.0 on):
-`decoy`, where the network sees another site's name first, in a message that
-goes far enough to pass the filter and not to the server (from Android and
-Linux), and `oob`, where a byte of the name is marked urgent. An app tries
-them only where a connection that showed its own name was cut, or stopped
-after its first packets, and keeps what gets through on each network.
-`ways set N -forms` leaves them out. The names that are shown, clean
-addresses, how far the other name goes and the forms' order come with the
-app, and can be set for all of a server's users, or for one network alone:
-`"cdn"` in the file, `PUT /api/cdn`, or NovraPanel (*Settings › Ways through
-a CDN*).
+A way through a CDN has more forms, for a network that stops a
+connection by the name it shows (apps on core v0.83.0; XHTTP's from
+v0.84.0 on): `decoy`, where the network sees another site's name first,
+in a message that goes far enough to pass the filter and not to the
+server (from Android and Linux), and `oob`, where a byte of the name is
+marked urgent. Apps on core v0.86.0 know three more, for a filter that
+does not put the first message together again as the server does:
+`split`, its first two bytes in a packet of their own; `disorder`, cut
+in the name, with the beginning lost on the way and sent again after the
+rest (not from Windows); and `records`, in two records of TLS, five
+bytes in the first. An app tries them only where a connection that
+showed its own name was cut, answered with a page of the filter's, or
+stopped after its first packets, and keeps what gets through on each
+network. `ways set N -forms` leaves them out, and gives a TLS, reality
+or XHTTP way straight to the server the last three, which it does not
+have by itself. The names that are shown, clean addresses, how far the
+other name goes, where the message is cut and the forms' order come with
+the app, and can be set for all of a server's users, or for one network
+alone: `"cdn"` in the file, `PUT /api/cdn`, or NovraPanel (*Settings ›
+Ways through a CDN*).
 
 An XHTTP way can also go without TLS: `novra-server ways add xhttp -plain`
 (or the panel) puts one on port 80, or another port of plain web sites if
@@ -563,12 +571,15 @@ installer runs) and read by `novra-server run`:
 - `cdn` is what links give of how the ways through a CDN begin: `names`,
   shown in the place of the server's own; `clean`, addresses of the CDN
   tried first; `ttl`, how many routers a message with another name goes
-  through (measured by the app if not given); `forms`, those used, in their
-  order (`whole`, `decoy`, `oob`, `ech`, `pieces`, `sni`); and `by`, the
-  same for one network alone, by a mobile network's code (`432-11`), a
-  provider's number (`AS64500`) or a country's code (`IR`), the nearest
-  first. What is left out is what comes with the app, and what a user set in
-  their own app goes before it.
+  through (measured by the app if not given); `split`, after how many
+  bytes the form of that name cuts, 1 to 4; `record`, how many bytes the
+  first of the two `records` has, 1 to 64; `forms`, those used, in their
+  order (`whole`, `decoy`, `oob`, `split`, `disorder`, `records`, `ech`,
+  `pieces`, `sni`); and `by`, the same for one network alone, by a
+  mobile network's code (`432-11`), a provider's number (`AS64500`) or a
+  country's code (`IR`), the nearest first. What is left out is what
+  comes with the app, and what a user set in their own app goes before
+  it.
 - `api` is the management API (below); `state` the file where what users
   used is kept (`/var/lib/novra-server/state.json`); `log` is `debug`,
   `info` or `warn`; `key_file` the server's key (`server.key` beside the
