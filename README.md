@@ -356,6 +356,7 @@ novra-server ways add cdn -host cdn.example.com
 novra-server ways add xhttp -plain    # plain web requests, without TLS
 novra-server ways add xhttp -http3    # over HTTP/2 and HTTP/3 (QUIC, the same port over UDP)
 novra-server ways set 2 -http3       # HTTP/3 for a way there is (-no-http3: off)
+novra-server ways set 2 -http3-first stun,dns,whole  # what goes first there, each a way of its own
 novra-server ways set 7 -no-direct   # the links of DNS way 7 do not say the server's address (-direct: they do)
 novra-server ways off 3              # and on, del
 novra-server ways check              # fails if a way cannot listen
@@ -393,9 +394,13 @@ WebView; other clients use their own TURN client, as Chrome's.
 
 An XHTTP way over TLS can offer HTTP/3 as well (`-http3`): it listens on
 its port over UDP too, and tells the browsers that ask over TCP so
-(`Alt-Svc`), as a site that offers HTTP/3 does. Links get a way over
-HTTP/3 beside the others, twice: with STUN first, as a call begins, for a
-filter that stops what begins as QUIC (apps on core v0.84.0), and without.
+(`Alt-Svc`), as a site that offers HTTP/3 does. Links get ways over
+HTTP/3 beside the others, one for each thing that goes first: a STUN
+request, as a call begins, or a DNS query, for a filter that tells a flow
+by its first packets and stops what begins as QUIC; or nothing.
+`-http3-first stun,dns,whole` says which (`whole`: nothing); with none
+named, STUN and nothing. (Apps on core v0.84.0 know STUN there, on v0.88.0
+DNS; older ones leave what they do not know.)
 Open the port over UDP as well. Through a CDN, it is the CDN that is reached
 over HTTP/3. Apps and NovraPanel call the XHTTP ways by what they speak:
 HTTP/2, HTTP/3, and HTTP for the one without TLS.
@@ -630,7 +635,7 @@ what a panel can be built on.
 | `GET /api/users/NAME/link` | the link (409 while the server has no way in) |
 | `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off`; for a way through a CDN, `ech`: for each of its names, whether the CDN takes it encrypted (`on`, `off` or `lookup_failed`); for a DNS way, `direct`: whether links have the apps ask the server itself (`on`), and at which `address` |
 | `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: clean IPs of the CDN of a way through one, which links have apps try before the CDN's name; `settings`: what `PATCH` takes, given at once); on a free port of those usual for its type if no `port`; it serves at once |
-| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `clean`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `direct`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`, `http3`, `peers`, `relays`) |
+| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `clean`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `direct`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`, `http3`, `http3_first`, `peers`, `relays`) |
 | `DELETE /api/inbounds/N` | take way N away |
 | `PUT /api/inbounds/N/certificate` | way N's certificate: `{"use": "files", "certificate", "key"}` (PEM, the chain after the certificate; kept in `own-certs/`), `{"use": "letsencrypt", "name", "email"}` (the way's name, or the machine's address, when no `name`; up to three minutes), or `{"use": "self"}`; `"all": true` for every way that takes one. The ways come back, each with its `cert`: `source`, `names`, `issuer`, `not_after`, `for` (what the apps check), `fits`, `trusted`, `fingerprint` |
 | `PUT /api/inbounds/order` | put the ways in another order: `{"order": [N, …]}`, every way's number once, the first first; the links list the ways in this order, and the apps try them from the first; nothing restarts |

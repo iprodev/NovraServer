@@ -142,7 +142,8 @@ const usage = `usage:
                     [-zone Z]
                     [-resolvers A,B] [-record R] [-stealth] [-direct | -no-direct]
                     [-ports A-B] [-obfs | -no-obfs] [-ssh-user U] [-banner B]
-                    [-new-secret] [-http3 | -no-http3] [-peers A,B] [-clean IP,IP]
+                    [-new-secret] [-http3 | -no-http3] [-http3-first stun,dns,whole]
+                    [-peers A,B] [-clean IP,IP]
   novra-server ways relay N [add own | add -urls U,U (-username U -credential C | -secret S)
                     | add -cloudflare-key K -cloudflare-token T | del I]
   novra-server ways address [HOST [-ways]]
@@ -175,6 +176,8 @@ const usage = `usage:
       -forms on a QUIC way: what each port is sent first, each form a way
       of its own in the links: whole (nothing, alone if not given), stun
       (a STUN request, as a video call begins), dns (a DNS query).
+      -http3-first on an xhttp way: the same over HTTP/3, each a way of its
+      own in the links too: stun, dns, whole; stun and whole if not given.
       -forms on a scrambled way: whole (its first form, all of it random;
       alone if not given), uneven (its second: the first packet has few of
       its bits set, or many, where what is random has half, for a filter

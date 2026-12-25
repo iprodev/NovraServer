@@ -358,6 +358,7 @@ novra-server ways add cdn -host cdn.example.com
 novra-server ways add xhttp -plain    # درخواست‌های سادهٔ وب، بدون TLS
 novra-server ways add xhttp -http3    # روی HTTP/2 و HTTP/3 (QUIC، همان پورت روی UDP)
 novra-server ways set 2 -http3       # HTTP/3 برای راهی که هست (-no-http3: خاموش)
+novra-server ways set 2 -http3-first stun,dns,whole  # آنچه اول می‌رود، هر کدام یک راه جدا
 novra-server ways set 7 -no-direct   # لینک‌های راه DNS شماره‌ی ۷ نشانی سرور را نگویند (-direct: بگویند)
 novra-server ways off 3              # و on و del
 novra-server ways check              # اگر راهی نتواند گوش بدهد خطا می‌دهد
@@ -395,8 +396,11 @@ TURN key و API token آن (`-cloudflare-key ID -cloudflare-token TOKEN`) که �
 
 راه XHTTP روی TLS می‌تواند HTTP/3 هم بدهد (`-http3`): روی همان پورت با UDP هم گوش می‌دهد
 و به مرورگرهایی که با TCP می‌پرسند این را می‌گوید (`Alt-Svc`)، مثل سایتی که HTTP/3 دارد.
-لینک‌ها کنار بقیه آن را دو بار روی HTTP/3 می‌گیرند: یکی با STUN در آغاز، مثل شروع تماس، برای
-فیلتری که شروع QUIC را قطع می‌کند (اپ‌های با هسته‌ی v0.84.0)، و یکی بی آن. پورت را روی UDP هم باز کنید. از راه
+لینک‌ها کنار بقیه راه‌های روی HTTP/3 را هم می‌گیرند، برای هر چیزی که اول می‌رود یکی: یک درخواست
+STUN، مثل شروع تماس، یا یک پرسش DNS، برای فیلتری که جریان را از بسته‌های اولش می‌شناسد و شروع
+QUIC را قطع می‌کند؛ یا هیچ. `-http3-first stun,dns,whole` می‌گوید کدام‌ها (`whole` یعنی هیچ)؛ اگر
+چیزی گفته نشود، STUN و هیچ. (اپ‌های با هسته‌ی v0.84.0 شروع با STUN را اینجا می‌شناسند و v0.88.0
+شروع با DNS را؛ قدیمی‌ترها از چیزی که نمی‌شناسند می‌گذرند.) پورت را روی UDP هم باز کنید. از راه
 CDN، خود CDN است که با HTTP/3 به آن می‌رسند. اپ و NovraPanel راه‌های XHTTP را به اسم آنچه
 حرف می‌زنند صدا می‌زنند: HTTP/2، HTTP/3، و HTTP برای راه بدون TLS.
 
@@ -603,7 +607,7 @@ JSON روی HTTP، روی آدرسی که در `api` است (loopback ماشین
 | `GET /api/users/NAME/link` | لینک (تا سرور راه ورودی ندارد، 409) |
 | `GET /api/inbounds` | راه‌های ورود، شماره‌دار از ۱، با حال هر کدام: `state` یکی از `serving`، `failed` (با `error`) یا `off`؛ برای راهی که از CDN می‌گذرد، `ech`: برای هر نامش این که CDN آن را رمزشده می‌پذیرد یا نه (`on`، `off` یا `lookup_failed`) |
 | `POST /api/inbounds` | افزودن راه: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: آی‌پی‌های تمیز CDN برای راهی که از CDN می‌گذرد؛ لینک‌ها اپ را وامی‌دارند پیش از نام CDN امتحانشان کند؛ `settings`: همان‌هایی که `PATCH` می‌گیرد، یک‌جا)؛ اگر `port` نباشد روی پورت آزادی از پورت‌های معمول آن نوع؛ همان لحظه کار می‌کند |
-| `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `clean`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `direct`، `ports`، `obfs`، `ssh_user`، `banner`، `new_secret`، `http3`، `peers`، `relays`) |
+| `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `clean`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `direct`، `ports`، `obfs`، `ssh_user`، `banner`، `new_secret`، `http3`، `http3_first`، `peers`، `relays`) |
 | `DELETE /api/inbounds/N` | برداشتن راه N |
 | `PUT /api/inbounds/N/certificate` | گواهی راه N: `{"use": "files", "certificate", "key"}` (PEM، زنجیره بعد از گواهی؛ در `own-certs/` نگه داشته می‌شود)، `{"use": "letsencrypt", "name", "email"}` (بی `name`، نام راه یا آدرس ماشین؛ تا سه دقیقه)، یا `{"use": "self"}`؛ با `"all": true` برای همه‌ی راه‌هایی که گواهی می‌گیرند. راه‌ها برمی‌گردند، هر کدام با `cert`: `source`، `names`، `issuer`، `not_after`، `for` (آنچه اپ می‌سنجد)، `fits`، `trusted`، `fingerprint` |
 | `PUT /api/address` | جایی که کلاینت‌ها به ماشین می‌رسند: `{"address", "ways"}`؛ با `ways` همه‌ی راه‌ها به آنجا می‌روند |
