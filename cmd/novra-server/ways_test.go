@@ -4,10 +4,7 @@ package main
 
 import (
 	"bufio"
-	"bytes"
-	"compress/flate"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -104,11 +101,7 @@ func TestInitXHTTPAndSSH(t *testing.T) {
 // handshake.
 func sessionsOf(t *testing.T, link string) string {
 	t.Helper()
-	compressed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(link, "novra://"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := io.ReadAll(flate.NewReader(bytes.NewReader(compressed)))
+	raw, err := server.LinkProfile(link)
 	if err != nil {
 		t.Fatal(err)
 	}

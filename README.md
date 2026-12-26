@@ -212,7 +212,12 @@ long download and uploads beside it, as XHTTP does, which looks like a web
 application to whoever watches. With `-ssh`, the client makes a real SSH
 connection, greeted as OpenSSH greets, with the server's host key in the
 link; the session goes in an SSH channel, so a censor sees SSH, as it does
-with GOST's SSH way. With `-webrtc`, the server answers on one UDP port as
+with GOST's SSH way. Programs that guess passwords come by every SSH port:
+after three wrong ones within an hour, new connections from an address are
+closed as they come, with nothing said, for an hour. An address a user was
+connected from in the last day, by any way, is never closed out, nor one of
+a private network. `ways set 3 -block-after 5 -block-for 600` has it be five,
+and ten minutes; `-block-after -1`, never. With `-webrtc`, the server answers on one UDP port as
 a media server does in a video call (as LiveKit's): ICE, DTLS and a data
 channel, which carries the session. The link holds what a browser learns
 from an offer and an answer, so there is no signaling: the server's ICE
@@ -363,6 +368,7 @@ novra-server ways add xhttp -http3    # over HTTP/2 and HTTP/3 (QUIC, the same p
 novra-server ways set 2 -http3       # HTTP/3 for a way there is (-no-http3: off)
 novra-server ways set 2 -http3-first stun,dns,whole  # what goes first there, each a way of its own
 novra-server ways set 7 -no-direct   # the links of DNS way 7 do not say the server's address (-direct: they do)
+novra-server ways set 3 -block-after 5 -block-for 600   # SSH way 3: closed to an address for 600 s after 5 wrong passwords (3 and an hour if not said; -1: never)
 novra-server ways off 3              # and on, del
 novra-server ways check              # fails if a way cannot listen
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # change a way's settings
@@ -638,9 +644,9 @@ what a panel can be built on.
 | `DELETE /api/users/NAME` | remove a user |
 | `POST /api/users/batch` | many changes at once, the file written once: `{"add": [users as POST takes them], "change": [{"name", …as PATCH takes it}], "delete": ["NAME", …]}`, at most 20,000; each is made or turned down on its own, and said: `{"results": [{"op", "name", "ok", "error", "user"}]}`. NovraPanel sends its changes this way |
 | `GET /api/users/NAME/link` | the link, as every app reads it (409 while the server has no way in) |
-| `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off`; for a way through a CDN, `ech`: for each of its names, whether the CDN takes it encrypted (`on`, `off` or `lookup_failed`); for a DNS way, `direct`: whether links have the apps ask the server itself (`on`), and at which `address` |
+| `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off`; for a way through a CDN, `ech`: for each of its names, whether the CDN takes it encrypted (`on`, `off` or `lookup_failed`); for a DNS way, `direct`: whether links have the apps ask the server itself (`on`), and at which `address`; for an SSH way, `blocking`: whether it is closed to addresses that guess its password (`on`; `after` how many wrong ones, `for` how many seconds), how many connections were turned away in the last 24 hours (`refused`; `since` when they are counted: 24 hours ago, or the server's start if that is later) and to how many addresses it is closed now (`blocked`); no address is said |
 | `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: clean IPs of the CDN of a way through one, which links have apps try before the CDN's name; `settings`: what `PATCH` takes, given at once); on a free port of those usual for its type if no `port`; it serves at once |
-| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `clean`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `direct`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`, `http3`, `http3_first`, `peers`, `relays`) |
+| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `clean`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `direct`, `ports`, `obfs`, `ssh_user`, `banner`, `block_after`, `block_for`, `new_secret`, `http3`, `http3_first`, `peers`, `relays`) |
 | `DELETE /api/inbounds/N` | take way N away |
 | `PUT /api/inbounds/N/certificate` | way N's certificate: `{"use": "files", "certificate", "key"}` (PEM, the chain after the certificate; kept in `own-certs/`), `{"use": "letsencrypt", "name", "email"}` (the way's name, or the machine's address, when no `name`; up to three minutes), or `{"use": "self"}`; `"all": true` for every way that takes one. The ways come back, each with its `cert`: `source`, `names`, `issuer`, `not_after`, `for` (what the apps check), `fits`, `trusted`, `fingerprint` |
 | `PUT /api/inbounds/order` | put the ways in another order: `{"order": [N, …]}`, every way's number once, the first first; the links list the ways in this order, and the apps try them from the first; nothing restarts |

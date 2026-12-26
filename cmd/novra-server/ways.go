@@ -171,12 +171,13 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 	}
 	defer ownMade(*config)
 	// done says what a change did, and what is left.
+	note := "\n" + linksNote
 	done := func(what string) error {
 		if w.live() {
-			_, err := fmt.Fprintf(stdout, "%s It takes effect now.\n%s\n", what, linksNote)
+			_, err := fmt.Fprintf(stdout, "%s It takes effect now.%s\n", what, note)
 			return err
 		}
-		_, err := fmt.Fprintf(stdout, "%s\n%s\n%s\n", what, reloadNote, linksNote)
+		_, err := fmt.Fprintf(stdout, "%s\n%s%s\n", what, reloadNote, note)
 		return err
 	}
 	switch sub {
@@ -264,6 +265,9 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		v, err := w.change(ctx, n, req)
 		if err != nil {
 			return err
+		}
+		if req == (server.ChangeWayRequest{BlockAfter: req.BlockAfter, BlockFor: req.BlockFor}) {
+			note = "" // no link says it
 		}
 		return done(fmt.Sprintf("Changed way %d, %s, reached at %s.", n, v.Type, v.Reach))
 	case "port":
@@ -381,6 +385,7 @@ type wayEdit struct {
 	stealth, obfs, noObfs, newSecret *bool
 	h3, noH3                         *bool
 	direct, noDirect                 *bool
+	blockAfter, blockFor             *int
 }
 
 // The settings of a way ways set changes, by flag.
@@ -399,6 +404,8 @@ func (e *wayEdit) flags(fs *flag.FlagSet) {
 	e.noH3 = fs.Bool("no-http3", false, "")
 	e.direct = fs.Bool("direct", false, "")
 	e.noDirect = fs.Bool("no-direct", false, "")
+	e.blockAfter = fs.Int("block-after", 0, "")
+	e.blockFor = fs.Int("block-for", 0, "")
 }
 
 func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
@@ -451,6 +458,12 @@ func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
 	if *e.direct || *e.noDirect {
 		on := *e.direct
 		req.Direct = &on
+	}
+	if given["block-after"] {
+		req.BlockAfter = e.blockAfter
+	}
+	if given["block-for"] {
+		req.BlockFor = e.blockFor
 	}
 	req.NewSecret = *e.newSecret
 	if len(given) == 0 || (len(given) == 1 && given["config"]) {
