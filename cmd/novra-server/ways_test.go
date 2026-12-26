@@ -14,6 +14,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -205,14 +206,47 @@ func TestWays(t *testing.T) {
 	if _, out, _ := execute("ways", "list", "-config", config); !strings.Contains(out, "(and HTTP/3)") || !strings.Contains(out, "udp "+h3.Listen) {
 		t.Errorf("the list does not say the way offers HTTP/3: %s", out)
 	}
+	if status, _, stderr := execute("ways", "set", "5", "-http3-first", "dns, stun", "-config", config); status != 0 {
+		t.Fatalf("ways set -http3-first: %s", stderr)
+	}
+	if f, err := server.ReadFile(config); err != nil || !slices.Equal(f.Inbounds[4].HTTP3First, []string{"dns", "stun"}) || !f.Inbounds[4].HTTP3 {
+		t.Errorf("what goes first over HTTP/3: %+v, %v", f.Inbounds[4], err)
+	}
+	if status, _, _ := execute("ways", "set", "5", "-http3-first", "quic", "-config", config); status == 0 {
+		t.Error("ways set -http3-first quic was taken")
+	}
 	if status, _, stderr := execute("ways", "set", "5", "-no-http3", "-config", config); status != 0 {
 		t.Fatalf("ways set -no-http3: %s", stderr)
 	}
 	if f, _ := server.ReadFile(config); f.Inbounds[4].HTTP3 {
 		t.Error("-no-http3 left it on")
 	}
+	// Whether links have clients ask the server itself is for a DNS way alone.
+	if status, _, _ := execute("ways", "set", "5", "-no-direct", "-config", config); status == 0 {
+		t.Error("-no-direct on a way that is not DNS")
+	}
+	if status, _, stderr := execute("ways", "del", "5", "-config", config); status != 0 {
+		t.Fatalf("ways del 5: %s", stderr)
+	}
+	// Written into the file: "ways add" looks whether port 53 is free here.
+	f, _ = server.ReadFile(config)
+	f.Inbounds = append(f.Inbounds, server.Inbound{Type: server.InboundDNS, Listen: "127.0.0.1:5300", Zone: "t.example.test"})
+	if err := f.WriteFile(config); err != nil {
+		t.Fatal(err)
+	}
+	for flag, on := range map[string]bool{"-no-direct": false, "-direct": true} {
+		if status, _, stderr := execute("ways", "set", "5", flag, "-config", config); status != 0 {
+			t.Fatalf("ways set %s: %s", flag, stderr)
+		}
+		if f, _ := server.ReadFile(config); f.Inbounds[4].Direct == nil || *f.Inbounds[4].Direct != on {
+			t.Errorf("after %s: %v", flag, f.Inbounds[4].Direct)
+		}
+	}
+	if status, _, _ := execute("ways", "set", "5", "-direct", "-no-direct", "-config", config); status == 0 {
+		t.Error("-direct and -no-direct")
+	}
 	if status, _, _ := execute("ways", "del", "5", "-config", config); status != 0 {
-		t.Fatal("ways del 5")
+		t.Fatal("ways del 5, DNS")
 	}
 	if status, _, _ := execute("ways", "del", "4", "-config", config); status != 0 {
 		t.Fatal("ways del 4")

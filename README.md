@@ -356,6 +356,8 @@ novra-server ways add cdn -host cdn.example.com
 novra-server ways add xhttp -plain    # plain web requests, without TLS
 novra-server ways add xhttp -http3    # over HTTP/2 and HTTP/3 (QUIC, the same port over UDP)
 novra-server ways set 2 -http3       # HTTP/3 for a way there is (-no-http3: off)
+novra-server ways set 2 -http3-first stun,dns,whole  # what goes first there, each a way of its own
+novra-server ways set 7 -no-direct   # the links of DNS way 7 do not say the server's address (-direct: they do)
 novra-server ways off 3              # and on, del
 novra-server ways check              # fails if a way cannot listen
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # change a way's settings
@@ -392,12 +394,28 @@ WebView; other clients use their own TURN client, as Chrome's.
 
 An XHTTP way over TLS can offer HTTP/3 as well (`-http3`): it listens on
 its port over UDP too, and tells the browsers that ask over TCP so
-(`Alt-Svc`), as a site that offers HTTP/3 does. Links get a way over
-HTTP/3 beside the others, twice: with STUN first, as a call begins, for a
-filter that stops what begins as QUIC (apps on core v0.84.0), and without.
+(`Alt-Svc`), as a site that offers HTTP/3 does. Links get ways over
+HTTP/3 beside the others, one for each thing that goes first: a STUN
+request, as a call begins, or a DNS query, for a filter that tells a flow
+by its first packets and stops what begins as QUIC; or nothing.
+`-http3-first stun,dns,whole` says which (`whole`: nothing); with none
+named, STUN and nothing. (Apps on core v0.84.0 know STUN there, on v0.88.0
+DNS; older ones leave what they do not know.)
 Open the port over UDP as well. Through a CDN, it is the CDN that is reached
 over HTTP/3. Apps and NovraPanel call the XHTTP ways by what they speak:
 HTTP/2, HTTP/3, and HTTP for the one without TLS.
+
+A DNS way's links say the server's own address too, and apps on core v0.88.0
+ask the server itself on port 53, over UDP and, where that does not go
+through, TCP, beside the resolvers and in the same connection. The way so
+stays where the resolvers are closed, and where port 53 is open it has no
+resolver's limits. The apps ask under other sites' names, not under the
+tunnel's zone: those that come with Novra, or up to 8 of your own (`"dns"`
+under `"cdn"` in the file, or in NovraPanel). Under them the server answers
+the tunnel's queries alone, and refuses every other as it refuses all that is
+not in its zone. A server that is behind a CDN alone does not give its
+address away so, unless you say it: `ways set N -direct`; and `-no-direct`
+has none do it.
 
 Through the running server's API, a change takes effect at once: a new way
 listens, a moved one moves, one turned off lets its port go, with no
@@ -615,9 +633,9 @@ what a panel can be built on.
 | `DELETE /api/users/NAME` | remove a user |
 | `POST /api/users/batch` | many changes at once, the file written once: `{"add": [users as POST takes them], "change": [{"name", …as PATCH takes it}], "delete": ["NAME", …]}`, at most 20,000; each is made or turned down on its own, and said: `{"results": [{"op", "name", "ok", "error", "user"}]}`. NovraPanel sends its changes this way |
 | `GET /api/users/NAME/link` | the link (409 while the server has no way in) |
-| `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off`; for a way through a CDN, `ech`: for each of its names, whether the CDN takes it encrypted (`on`, `off` or `lookup_failed`) |
+| `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off`; for a way through a CDN, `ech`: for each of its names, whether the CDN takes it encrypted (`on`, `off` or `lookup_failed`); for a DNS way, `direct`: whether links have the apps ask the server itself (`on`), and at which `address` |
 | `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: clean IPs of the CDN of a way through one, which links have apps try before the CDN's name; `settings`: what `PATCH` takes, given at once); on a free port of those usual for its type if no `port`; it serves at once |
-| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `clean`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`, `http3`, `peers`, `relays`) |
+| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `clean`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `direct`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`, `http3`, `http3_first`, `peers`, `relays`) |
 | `DELETE /api/inbounds/N` | take way N away |
 | `PUT /api/inbounds/N/certificate` | way N's certificate: `{"use": "files", "certificate", "key"}` (PEM, the chain after the certificate; kept in `own-certs/`), `{"use": "letsencrypt", "name", "email"}` (the way's name, or the machine's address, when no `name`; up to three minutes), or `{"use": "self"}`; `"all": true` for every way that takes one. The ways come back, each with its `cert`: `source`, `names`, `issuer`, `not_after`, `for` (what the apps check), `fits`, `trusted`, `fingerprint` |
 | `PUT /api/inbounds/order` | put the ways in another order: `{"order": [N, …]}`, every way's number once, the first first; the links list the ways in this order, and the apps try them from the first; nothing restarts |
@@ -628,7 +646,7 @@ what a panel can be built on.
 | `PUT /api/log` | `{"level": "debug"}` (`info`, `warn`, `error`) and/or `{"max_mb": 50}` (1 to 1000): the log's level, and how many MB `novra-server.log` beside the state and the one before it may hold together (20 by default), at once and in the file |
 | `GET /api/limits`, `PUT /api/limits` | `{"streams": 1024, "idle_s": 300}`: how many of its applications' connections a device's connection to the server may have open (more are refused at once), and after how many seconds unused a connection is ended; -1 for no limit |
 | `POST /api/restart` | the server stops and systemd starts it again (409 where it is not run by systemd) |
-| `GET`, `PUT /api/cdn` | how the ways through a CDN and over TLS begin, as `"cdn"` in the file: `{"names", "clean", "ttl", "forms", "by": {"432-11": {…}}}`. The links have it at once, and so have the apps that are connected, with the server's ways |
+| `GET`, `PUT /api/cdn` | how the ways through a CDN and over TLS begin, as `"cdn"` in the file: `{"names", "clean", "ttl", "split", "record", "forms", "by": {"432-11": {…}}}`; and, as `"dns"`, the names the server is asked itself under on its DNS way (up to 8; those that come with Novra if none). The links have it at once, and so have the apps that are connected, with the server's ways |
 | `GET`, `PUT /api/routing` | the routing |
 | `POST /api/reload` | read the file again |
 | `GET /api/reports?after=` | how the ways did for the apps that connected: each report numbered (`seq`), with its time, user, country, the app's mobile network, the provider of its network (`asn`, `isp`) and every way it tried: whether it connected, what became of it then (`fate`: `healthy`, `choked` by the network, or not known), how long it lived, and the packets and kilobytes each way, and of a QUIC way how often it went on over another of the server's ports (`moves`), how many of those the network had stopped (`stops`) and after how many packets each (`stops_at`); those after the number `after`, or after the time `since` (RFC 3339); the last 5,000 are kept in `reports.json` beside the state file, never the address they came from |

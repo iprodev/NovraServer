@@ -380,10 +380,11 @@ type wayEdit struct {
 	strings                          map[string]*string
 	stealth, obfs, noObfs, newSecret *bool
 	h3, noH3                         *bool
+	direct, noDirect                 *bool
 }
 
 // The settings of a way ways set changes, by flag.
-var wayStrings = []string{"address", "name", "host", "path", "mode", "target", "server-names", "decoy", "fingerprint", "forms", "zone", "resolvers", "record", "ports", "ssh-user", "banner", "peers", "clean"}
+var wayStrings = []string{"address", "name", "host", "path", "mode", "target", "server-names", "decoy", "fingerprint", "forms", "http3-first", "zone", "resolvers", "record", "ports", "ssh-user", "banner", "peers", "clean"}
 
 func (e *wayEdit) flags(fs *flag.FlagSet) {
 	e.strings = map[string]*string{}
@@ -396,6 +397,8 @@ func (e *wayEdit) flags(fs *flag.FlagSet) {
 	e.newSecret = fs.Bool("new-secret", false, "")
 	e.h3 = fs.Bool("http3", false, "")
 	e.noH3 = fs.Bool("no-http3", false, "")
+	e.direct = fs.Bool("direct", false, "")
+	e.noDirect = fs.Bool("no-direct", false, "")
 }
 
 func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
@@ -424,7 +427,7 @@ func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
 	req.Target, req.Decoy, req.Fingerprint, req.Zone = str("target"), str("decoy"), str("fingerprint"), str("zone")
 	req.Record, req.Ports, req.SSHUser, req.Banner = str("record"), str("ports"), str("ssh-user"), str("banner")
 	req.ServerNames, req.Forms, req.Resolvers, req.Peers = list("server-names"), list("forms"), list("resolvers"), list("peers")
-	req.Clean = list("clean")
+	req.Clean, req.HTTP3First = list("clean"), list("http3-first")
 	if given["stealth"] {
 		req.Stealth = e.stealth
 	}
@@ -441,6 +444,13 @@ func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
 	if *e.h3 || *e.noH3 {
 		on := *e.h3
 		req.HTTP3 = &on
+	}
+	if *e.direct && *e.noDirect {
+		return req, cli.Bad("give -direct or -no-direct, not both")
+	}
+	if *e.direct || *e.noDirect {
+		on := *e.direct
+		req.Direct = &on
 	}
 	req.NewSecret = *e.newSecret
 	if len(given) == 0 || (len(given) == 1 && given["config"]) {
