@@ -28,6 +28,8 @@ import (
 	"syscall"
 	"testing"
 	"time"
+
+	novra "github.com/iprodev/novracore/server"
 )
 
 // What the installer makes, and where.
@@ -1232,11 +1234,7 @@ func TestInstaller(t *testing.T) {
 // wants to see these work.
 func onlyWay(t *testing.T, link string, ways ...string) string {
 	t.Helper()
-	compressed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(link, "novra://"))
-	if err != nil {
-		t.Fatalf("the link: %v", err)
-	}
-	raw, err := io.ReadAll(flate.NewReader(bytes.NewReader(compressed)))
+	raw, err := novra.LinkProfile(link)
 	if err != nil {
 		t.Fatalf("the link: %v", err)
 	}
