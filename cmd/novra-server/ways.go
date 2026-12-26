@@ -266,7 +266,7 @@ func waysCmd(ctx context.Context, args []string, stdout io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if req == (server.ChangeWayRequest{BlockAfter: req.BlockAfter, BlockFor: req.BlockFor}) {
+		if req == (server.ChangeWayRequest{BlockAfter: req.BlockAfter, BlockFor: req.BlockFor, DeviceConnections: req.DeviceConnections}) {
 			note = "" // no link says it
 		}
 		return done(fmt.Sprintf("Changed way %d, %s, reached at %s.", n, v.Type, v.Reach))
@@ -386,6 +386,7 @@ type wayEdit struct {
 	h3, noH3                         *bool
 	direct, noDirect                 *bool
 	blockAfter, blockFor             *int
+	deviceConns                      *int
 }
 
 // The settings of a way ways set changes, by flag.
@@ -406,6 +407,7 @@ func (e *wayEdit) flags(fs *flag.FlagSet) {
 	e.noDirect = fs.Bool("no-direct", false, "")
 	e.blockAfter = fs.Int("block-after", 0, "")
 	e.blockFor = fs.Int("block-for", 0, "")
+	e.deviceConns = fs.Int("device-connections", 0, "")
 }
 
 func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
@@ -464,6 +466,9 @@ func (e *wayEdit) request(fs *flag.FlagSet) (server.ChangeWayRequest, error) {
 	}
 	if given["block-for"] {
 		req.BlockFor = e.blockFor
+	}
+	if given["device-connections"] {
+		req.DeviceConnections = e.deviceConns
 	}
 	req.NewSecret = *e.newSecret
 	if len(given) == 0 || (len(given) == 1 && given["config"]) {

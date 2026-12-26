@@ -369,6 +369,7 @@ novra-server ways set 2 -http3       # HTTP/3 برای راهی که هست (-no
 novra-server ways set 2 -http3-first stun,dns,whole  # آنچه اول می‌رود، هر کدام یک راه جدا
 novra-server ways set 7 -no-direct   # لینک‌های راه DNS شماره‌ی ۷ نشانی سرور را نگویند (-direct: بگویند)
 novra-server ways set 3 -block-after 5 -block-for 600   # راه SSH شماره‌ی ۳: بعد از ۵ رمز غلط، ۶۰۰ ثانیه به آن نشانی بسته (اگر نگویید ۳ و یک ساعت؛ ‎-1: هیچ‌وقت)
+novra-server ways set 2 -device-connections 16   # هر دستگاه هم‌زمان بیش از ۱۶ اتصال روی راه ۲ ندارد (0: بی سقف، همان که اگر نگویید هست)
 novra-server ways off 3              # و on و del
 novra-server ways check              # اگر راهی نتواند گوش بدهد خطا می‌دهد
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # تغییر تنظیمات یک راه

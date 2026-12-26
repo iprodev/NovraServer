@@ -56,6 +56,18 @@ func TestWaysSetBlocking(t *testing.T) {
 			t.Errorf("taken: %v", bad)
 		}
 	}
+	// How many connections a device may have over the way is no link's either.
+	if status, out, stderr := set("-device-connections", "16"); status != 0 || strings.Contains(out, "links") || in().DeviceConnections != 16 {
+		t.Errorf("a bound: %d %q %s", status, out, stderr)
+	}
+	if status, _, _ := set("-device-connections", "0"); status != 0 || in().DeviceConnections != 0 {
+		t.Errorf("any number: %d, %+v", status, in())
+	}
+	for _, bad := range []string{"1", "-2", "1001", "many"} {
+		if status, _, _ := set("-device-connections", bad); status == 0 {
+			t.Errorf("taken: %s", bad)
+		}
+	}
 	if status, _, stderr := execute("ways", "set", "tls", "-config", config, "-block-after", "3"); status == 0 || !strings.Contains(stderr, "SSH") {
 		t.Errorf("on a TLS way: %d %s", status, stderr)
 	}

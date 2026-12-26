@@ -369,6 +369,7 @@ novra-server ways set 2 -http3       # HTTP/3 for a way there is (-no-http3: off
 novra-server ways set 2 -http3-first stun,dns,whole  # what goes first there, each a way of its own
 novra-server ways set 7 -no-direct   # the links of DNS way 7 do not say the server's address (-direct: they do)
 novra-server ways set 3 -block-after 5 -block-for 600   # SSH way 3: closed to an address for 600 s after 5 wrong passwords (3 and an hour if not said; -1: never)
+novra-server ways set 2 -device-connections 16   # a device has 16 connections over way 2 at once, no more (0: any number, as it is unless said)
 novra-server ways off 3              # and on, del
 novra-server ways check              # fails if a way cannot listen
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # change a way's settings
