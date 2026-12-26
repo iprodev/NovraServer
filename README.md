@@ -577,7 +577,12 @@ installer runs) and read by `novra-server run`:
   and `stealth` shape its links. The server answers in whichever of the
   three each query asks for, whatever `record` says: the app asks each
   resolver in the roomiest type it lets through, unless its user chose
-  one. Wherever it stands in the order, the DNS way is the last resort:
+  one. `device_connections` of any way but TURN's is how many connections a
+  device may have over it at once, all its sessions' together, from 2 up (any
+  number if not given): for a network that stops a server many connections
+  go to. Apps are told as they connect (core v0.91.0), and open no more; and
+  where there are as many, one that is dead gives its place to the next.
+  Wherever it stands in the order, the DNS way is the last resort:
   the app tries it after every other way, and a session carried by
   another way as well sends its bytes over DNS only while no other way
   answers, from the server as from the app. The server keeps the answers
@@ -618,6 +623,10 @@ installer runs) and read by `novra-server run`:
   country's code (`IR`), the nearest first. What is left out is what
   comes with the app, and what a user set in their own app goes before
   it.
+- `learn` is whether the apps learn how much each network lets a connection
+  carry before it stops it without a word, and go on over another before
+  that, or over many short ones: `auto` (if not given) or `off`; what a user
+  set in their own app goes before it (core v0.91.0).
 - `api` is the management API (below); `state` the file where what users
   used is kept (`/var/lib/novra-server/state.json`); `log` is `debug`,
   `info` or `warn`; `key_file` the server's key (`server.key` beside the
@@ -647,7 +656,7 @@ what a panel can be built on.
 | `GET /api/users/NAME/link` | the link, as every app reads it (409 while the server has no way in) |
 | `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off`; for a way through a CDN, `ech`: for each of its names, whether the CDN takes it encrypted (`on`, `off` or `lookup_failed`); for a DNS way, `direct`: whether links have the apps ask the server itself (`on`), and at which `address`; for an SSH way, `blocking`: whether it is closed to addresses that guess its password (`on`; `after` how many wrong ones, `for` how many seconds), how many connections were turned away in the last 24 hours (`refused`; `since` when they are counted: 24 hours ago, or the server's start if that is later) and to how many addresses it is closed now (`blocked`); no address is said |
 | `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: clean IPs of the CDN of a way through one, which links have apps try before the CDN's name; `settings`: what `PATCH` takes, given at once); on a free port of those usual for its type if no `port`; it serves at once |
-| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `clean`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `direct`, `ports`, `obfs`, `ssh_user`, `banner`, `block_after`, `block_for`, `new_secret`, `http3`, `http3_first`, `peers`, `relays`) |
+| `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `clean`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `direct`, `ports`, `obfs`, `ssh_user`, `banner`, `block_after`, `block_for`, `device_connections` (0: any number), `new_secret`, `http3`, `http3_first`, `peers`, `relays`) |
 | `DELETE /api/inbounds/N` | take way N away |
 | `PUT /api/inbounds/N/certificate` | way N's certificate: `{"use": "files", "certificate", "key"}` (PEM, the chain after the certificate; kept in `own-certs/`), `{"use": "letsencrypt", "name", "email"}` (the way's name, or the machine's address, when no `name`; up to three minutes), or `{"use": "self"}`; `"all": true` for every way that takes one. The ways come back, each with its `cert`: `source`, `names`, `issuer`, `not_after`, `for` (what the apps check), `fits`, `trusted`, `fingerprint` |
 | `PUT /api/inbounds/order` | put the ways in another order: `{"order": [N, …]}`, every way's number once, the first first; the links list the ways in this order, and the apps try them from the first; nothing restarts |
@@ -659,6 +668,7 @@ what a panel can be built on.
 | `GET /api/limits`, `PUT /api/limits` | `{"streams": 1024, "idle_s": 300}`: how many of its applications' connections a device's connection to the server may have open (more are refused at once), and after how many seconds unused a connection is ended; -1 for no limit |
 | `POST /api/restart` | the server stops and systemd starts it again (409 where it is not run by systemd) |
 | `GET`, `PUT /api/cdn` | how the ways through a CDN and over TLS begin, as `"cdn"` in the file: `{"names", "clean", "ttl", "split", "record", "forms", "by": {"432-11": {…}}}`; and, as `"dns"`, the names the server is asked itself under on its DNS way (up to 8; those that come with Novra if none). The links have it at once, and so have the apps that are connected, with the server's ways |
+| `GET`, `PUT /api/learn` | whether the apps learn how much a network lets a connection carry: `{"learn": "auto"}` or `"off"`, at once and in the file; they are told as they next connect |
 | `GET`, `PUT /api/routing` | the routing |
 | `POST /api/reload` | read the file again |
 | `GET /api/reports?after=` | how the ways did for the apps that connected: each report numbered (`seq`), with its time, user, country, the app's mobile network, the provider of its network (`asn`, `isp`) and every way it tried: whether it connected, what became of it then (`fate`: `healthy`, `choked` by the network, or not known), how long it lived, and the packets and kilobytes each way, and of a QUIC way how often it went on over another of the server's ports (`moves`), how many of those the network had stopped (`stops`) and after how many packets each (`stops_at`); those after the number `after`, or after the time `since` (RFC 3339); the last 5,000 are kept in `reports.json` beside the state file, never the address they came from |

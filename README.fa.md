@@ -591,6 +591,13 @@ Let's Encrypt ماشین را روی پورت TCP ۸۰ وارسی می‌کند:
   `records`، `ech`، `pieces`، `sni`)؛ و `by`، همین‌ها جدا برای یک شبکه، با کد اپراتور (`432-11`)، شماره‌ی شرکت اینترنت
   (`AS64500`) یا کد کشور (`IR`)، نزدیک‌تر جلوتر. هر چه نیاید همان است که با اپ می‌آید، و
   آنچه کاربر در اپ خودش بگذارد از این جلوتر است.
+- `learn` می‌گوید اپ‌ها یاد بگیرند هر شبکه از یک اتصال چقدر رد می‌کند و بعد بی‌صدا جلویش را
+  می‌گیرد، تا پیش از آن روی اتصال دیگری بروند یا داده را روی اتصال‌های کوتاه بفرستند: `auto`
+  (اگر نباشد) یا `off`. آنچه کاربر در اپ خودش بگذارد جلوتر است (هسته‌ی v0.91.0).
+- `device_connections` در هر راه جز TURN، سقف اتصال هم‌زمان هر دستگاه روی همان راه است، از ۲
+  به بالا (اگر نباشد بی سقف): برای شبکه‌ای که سروری را که اتصال زیادی به آن می‌رود می‌بندد.
+  اپ‌ها موقع وصل شدن این عدد را می‌فهمند و بیشتر باز نمی‌کنند، و اتصال مرده جایش را زود به
+  بعدی می‌دهد (هسته‌ی v0.91.0).
 - `api` رابط مدیریت است (پایین‌تر)؛ `state` فایلی که مصرف مشتری‌ها در آن می‌ماند
   (`/var/lib/novra-server/state.json`)؛ `log` یکی از `debug`، `info` یا `warn`؛
   `key_file` کلید سرور (`server.key` کنار فایل).
@@ -617,7 +624,7 @@ JSON روی HTTP، روی آدرسی که در `api` است (loopback ماشین
 | `GET /api/users/NAME/link` | لینک، همان‌طور که همه‌ی اپ‌ها می‌خوانند (تا سرور راه ورودی ندارد، 409) |
 | `GET /api/inbounds` | راه‌های ورود، شماره‌دار از ۱، با حال هر کدام: `state` یکی از `serving`، `failed` (با `error`) یا `off`؛ برای راهی که از CDN می‌گذرد، `ech`: برای هر نامش این که CDN آن را رمزشده می‌پذیرد یا نه (`on`، `off` یا `lookup_failed`)؛ برای راه SSH، `blocking`: بسته می‌شود یا نه (`on`؛ `after` بعد از چند رمز غلط، `for` چند ثانیه)، در ۲۴ ساعت گذشته چند اتصال همان اول رد شده (`refused`؛ `since` شمارش از کی است: ۲۴ ساعت پیش، یا روشن شدن سرور اگر دیرتر بوده) و الان به چند نشانی بسته است (`blocked`)؛ خود نشانی‌ها گفته نمی‌شوند |
 | `POST /api/inbounds` | افزودن راه: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: آی‌پی‌های تمیز CDN برای راهی که از CDN می‌گذرد؛ لینک‌ها اپ را وامی‌دارند پیش از نام CDN امتحانشان کند؛ `settings`: همان‌هایی که `PATCH` می‌گیرد، یک‌جا)؛ اگر `port` نباشد روی پورت آزادی از پورت‌های معمول آن نوع؛ همان لحظه کار می‌کند |
-| `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `clean`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `direct`، `ports`، `obfs`، `ssh_user`، `banner`، `block_after`، `block_for`، `new_secret`، `http3`، `http3_first`، `peers`، `relays`) |
+| `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `clean`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `direct`، `ports`، `obfs`، `ssh_user`، `banner`، `block_after`، `block_for`، `device_connections` (0: بی سقف)، `new_secret`، `http3`، `http3_first`، `peers`، `relays`) |
 | `DELETE /api/inbounds/N` | برداشتن راه N |
 | `PUT /api/inbounds/N/certificate` | گواهی راه N: `{"use": "files", "certificate", "key"}` (PEM، زنجیره بعد از گواهی؛ در `own-certs/` نگه داشته می‌شود)، `{"use": "letsencrypt", "name", "email"}` (بی `name`، نام راه یا آدرس ماشین؛ تا سه دقیقه)، یا `{"use": "self"}`؛ با `"all": true` برای همه‌ی راه‌هایی که گواهی می‌گیرند. راه‌ها برمی‌گردند، هر کدام با `cert`: `source`، `names`، `issuer`، `not_after`، `for` (آنچه اپ می‌سنجد)، `fits`، `trusted`، `fingerprint` |
 | `PUT /api/address` | جایی که کلاینت‌ها به ماشین می‌رسند: `{"address", "ways"}`؛ با `ways` همه‌ی راه‌ها به آنجا می‌روند |
@@ -628,6 +635,7 @@ JSON روی HTTP، روی آدرسی که در `api` است (loopback ماشین
 | `GET /api/limits`، `PUT /api/limits` | `{"streams": 1024, "idle_s": 300}`: هر اتصال یک دستگاه به سرور حداکثر چند اتصال برنامه‌هایش را باز داشته باشد (بیشتر از آن همان لحظه رد می‌شود)، و اتصالی که چند ثانیه بی‌استفاده مانده بسته شود؛ ‎-1 یعنی بی‌حد |
 | `POST /api/restart` | سرور می‌ایستد و systemd دوباره راهش می‌اندازد (409 جایی که systemd آن را اجرا نمی‌کند) |
 | `GET` و `PUT /api/cdn` | شروع راه‌های CDN، همان `"cdn"` در فایل: `{"names", "clean", "ttl", "forms", "by": {"432-11": {…}}}`. لینک‌ها همان لحظه دارند، و اپ‌های وصل هم، همراه با راه‌های سرور |
+| `GET` و `PUT /api/learn` | اپ‌ها یاد بگیرند هر شبکه از یک اتصال چقدر رد می‌کند یا نه: `{"learn": "auto"}` یا `"off"`، همان لحظه و در فایل؛ اپ‌ها با اتصال بعدی می‌فهمند |
 | `GET` و `PUT /api/routing` | مسیریابی |
 | `POST /api/reload` | خواندن دوباره‌ی فایل |
 
