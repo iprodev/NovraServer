@@ -227,7 +227,11 @@ t.example.com.      NS   ns-t.example.com.
 HTTP/2 می‌رود: یک دانلود طولانی و آپلودهایی کنارش، مثل XHTTP، که برای ناظر شبیه یک
 برنامه‌ی وب است. با `-ssh` کلاینت یک اتصال واقعی SSH می‌سازد که مثل OpenSSH خوشامد
 می‌گوید و کلید میزبان سرور در لینک است؛ نشست در یک کانال SSH می‌رود، پس سانسورچی SSH
-می‌بیند، مثل راه SSH در GOST. با `-webrtc` سرور روی یک پورت UDP مثل مدیا سرورِ یک تماس
+می‌بیند، مثل راه SSH در GOST. ربات‌هایی که رمز حدس می‌زنند سراغ هر پورت SSH می‌آیند: بعد از سه رمز
+غلط در یک ساعت، اتصال‌های تازه‌ی آن نشانی تا یک ساعت همان اول بسته می‌شود، بی‌آنکه چیزی گفته شود.
+نشانی‌ای که در یک روز گذشته مشتری‌ای با هر راهی از آن وصل بوده، و نشانی شبکه‌ی داخلی، هیچ‌وقت بسته
+نمی‌شود. با `ways set 3 -block-after 5 -block-for 600` پنج رمز و ده دقیقه می‌شود و با
+`-block-after -1` هیچ‌وقت. با `-webrtc` سرور روی یک پورت UDP مثل مدیا سرورِ یک تماس
 تصویری (مثل LiveKit) جواب می‌دهد: ICE، DTLS و یک data channel که نشست در آن می‌رود. آنچه
 مرورگر از offer و answer می‌فهمد در لینک است، پس سیگنالینگی در کار نیست: نام و رمز ICE سرور
 و اثر انگشت گواهی‌اش (`webrtc.pem` کنار پیکربندی). بدون رمز هیچ جوابی نمی‌دهد. اپ اندروید
@@ -320,6 +324,10 @@ novra-server user del ali
 
 <div dir="rtl">
 
+لینکی که چاپ می‌شود کوتاه است: همان راه‌ها با حدود نصف نویسه‌ها، برای کپی کردن و برای
+خواندن کد QR آسان‌تر. اپ‌های پیش از v0.79.0 آن را نمی‌خوانند؛ رابط مدیریت لینک بلندتر را
+می‌دهد که همه‌ی اپ‌ها می‌خوانند (`GET /api/users/NAME/link`، پایین‌تر).
+
 روی سروری که نصاب راه انداخته، این دستورها از راه رابط مدیریت از خود سرورِ در حال
 اجرا می‌خواهند، پس تغییر همان لحظه اثر می‌کند؛ اگر سرور اجرا نشود، فایل را عوض
 می‌کنند. `-config FILE` فایل دیگری را نام می‌برد. حجم‌ها بر پایه‌ی ۱۰۰۰ هستند (`50GB`
@@ -360,6 +368,7 @@ novra-server ways add xhttp -http3    # روی HTTP/2 و HTTP/3 (QUIC، همان
 novra-server ways set 2 -http3       # HTTP/3 برای راهی که هست (-no-http3: خاموش)
 novra-server ways set 2 -http3-first stun,dns,whole  # آنچه اول می‌رود، هر کدام یک راه جدا
 novra-server ways set 7 -no-direct   # لینک‌های راه DNS شماره‌ی ۷ نشانی سرور را نگویند (-direct: بگویند)
+novra-server ways set 3 -block-after 5 -block-for 600   # راه SSH شماره‌ی ۳: بعد از ۵ رمز غلط، ۶۰۰ ثانیه به آن نشانی بسته (اگر نگویید ۳ و یک ساعت؛ ‎-1: هیچ‌وقت)
 novra-server ways off 3              # و on و del
 novra-server ways check              # اگر راهی نتواند گوش بدهد خطا می‌دهد
 novra-server ways set 1 -name vpn.example.org -forms whole,sni   # تغییر تنظیمات یک راه
@@ -604,10 +613,10 @@ JSON روی HTTP، روی آدرسی که در `api` است (loopback ماشین
 | `GET /api/users/NAME` | یک مشتری، با لینکش |
 | `PATCH /api/users/NAME` | تغییر مشتری: `quota`، `expires`، `add_days`، `disabled`، `devices`، `note`، `reset`، `new_key`، `key` |
 | `DELETE /api/users/NAME` | پاک کردن مشتری |
-| `GET /api/users/NAME/link` | لینک (تا سرور راه ورودی ندارد، 409) |
-| `GET /api/inbounds` | راه‌های ورود، شماره‌دار از ۱، با حال هر کدام: `state` یکی از `serving`، `failed` (با `error`) یا `off`؛ برای راهی که از CDN می‌گذرد، `ech`: برای هر نامش این که CDN آن را رمزشده می‌پذیرد یا نه (`on`، `off` یا `lookup_failed`) |
+| `GET /api/users/NAME/link` | لینک، همان‌طور که همه‌ی اپ‌ها می‌خوانند (تا سرور راه ورودی ندارد، 409) |
+| `GET /api/inbounds` | راه‌های ورود، شماره‌دار از ۱، با حال هر کدام: `state` یکی از `serving`، `failed` (با `error`) یا `off`؛ برای راهی که از CDN می‌گذرد، `ech`: برای هر نامش این که CDN آن را رمزشده می‌پذیرد یا نه (`on`، `off` یا `lookup_failed`)؛ برای راه SSH، `blocking`: بسته می‌شود یا نه (`on`؛ `after` بعد از چند رمز غلط، `for` چند ثانیه)، در ۲۴ ساعت گذشته چند اتصال همان اول رد شده (`refused`؛ `since` شمارش از کی است: ۲۴ ساعت پیش، یا روشن شدن سرور اگر دیرتر بوده) و الان به چند نشانی بسته است (`blocked`)؛ خود نشانی‌ها گفته نمی‌شوند |
 | `POST /api/inbounds` | افزودن راه: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: آی‌پی‌های تمیز CDN برای راهی که از CDN می‌گذرد؛ لینک‌ها اپ را وامی‌دارند پیش از نام CDN امتحانشان کند؛ `settings`: همان‌هایی که `PATCH` می‌گیرد، یک‌جا)؛ اگر `port` نباشد روی پورت آزادی از پورت‌های معمول آن نوع؛ همان لحظه کار می‌کند |
-| `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `clean`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `direct`، `ports`، `obfs`، `ssh_user`، `banner`، `new_secret`، `http3`، `http3_first`، `peers`، `relays`) |
+| `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `clean`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `direct`، `ports`، `obfs`، `ssh_user`، `banner`، `block_after`، `block_for`، `new_secret`، `http3`، `http3_first`، `peers`، `relays`) |
 | `DELETE /api/inbounds/N` | برداشتن راه N |
 | `PUT /api/inbounds/N/certificate` | گواهی راه N: `{"use": "files", "certificate", "key"}` (PEM، زنجیره بعد از گواهی؛ در `own-certs/` نگه داشته می‌شود)، `{"use": "letsencrypt", "name", "email"}` (بی `name`، نام راه یا آدرس ماشین؛ تا سه دقیقه)، یا `{"use": "self"}`؛ با `"all": true` برای همه‌ی راه‌هایی که گواهی می‌گیرند. راه‌ها برمی‌گردند، هر کدام با `cert`: `source`، `names`، `issuer`، `not_after`، `for` (آنچه اپ می‌سنجد)، `fits`، `trusted`، `fingerprint` |
 | `PUT /api/address` | جایی که کلاینت‌ها به ماشین می‌رسند: `{"address", "ways"}`؛ با `ways` همه‌ی راه‌ها به آنجا می‌روند |

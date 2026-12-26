@@ -21,6 +21,7 @@ import (
 
 	"github.com/iprodev/novracore/cli"
 	"github.com/iprodev/novracore/server"
+	"github.com/iprodev/novracore/sharelink"
 )
 
 // users is what the user commands do, through a running server's API or
@@ -439,10 +440,15 @@ func printUser(w io.Writer, v server.UserView, qr bool) error {
 		fmt.Fprintf(w, "          %s over %s from %s, since %s\n", o.Device, strings.Join(o.Ways, ", "), strings.Join(o.From, ", "), o.Since.Local().Format("2006-01-02 15:04"))
 	}
 	if v.Link != "" {
-		fmt.Fprintf(w, "link:\n%s\n", v.Link)
+		// Here it is for a person to copy or scan: the short one, half as long.
+		link, err := sharelink.Short(v.Link)
+		if err != nil {
+			link = v.Link
+		}
+		fmt.Fprintf(w, "link:\n%s\n", link)
 		if qr {
 			fmt.Fprintln(w)
-			if err := printQR(w, v.Link); err != nil {
+			if err := printQR(w, link); err != nil {
 				return err
 			}
 			fmt.Fprintln(w, "If the code does not fit, turn the phone sideways or make the text smaller.")

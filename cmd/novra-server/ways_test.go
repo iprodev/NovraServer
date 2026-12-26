@@ -4,10 +4,7 @@ package main
 
 import (
 	"bufio"
-	"bytes"
-	"compress/flate"
 	"context"
-	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -21,6 +18,7 @@ import (
 
 	"github.com/iprodev/novracore/certs"
 	"github.com/iprodev/novracore/server"
+	"github.com/iprodev/novracore/sharelink"
 )
 
 // The XHTTP and SSH ways, the forms of the handshake, and certificate
@@ -104,11 +102,7 @@ func TestInitXHTTPAndSSH(t *testing.T) {
 // handshake.
 func sessionsOf(t *testing.T, link string) string {
 	t.Helper()
-	compressed, err := base64.RawURLEncoding.DecodeString(strings.TrimPrefix(link, "novra://"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	raw, err := io.ReadAll(flate.NewReader(bytes.NewReader(compressed)))
+	raw, err := sharelink.Profile(link)
 	if err != nil {
 		t.Fatal(err)
 	}

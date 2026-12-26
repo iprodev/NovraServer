@@ -143,7 +143,7 @@ const usage = `usage:
                     [-resolvers A,B] [-record R] [-stealth] [-direct | -no-direct]
                     [-ports A-B] [-obfs | -no-obfs] [-ssh-user U] [-banner B]
                     [-new-secret] [-http3 | -no-http3] [-http3-first stun,dns,whole]
-                    [-peers A,B] [-clean IP,IP]
+                    [-peers A,B] [-clean IP,IP] [-block-after N] [-block-for SECONDS]
   novra-server ways relay N [add own | add -urls U,U (-username U -credential C | -secret S)
                     | add -cloudflare-key K -cloudflare-token T | del I]
   novra-server ways address [HOST [-ways]]
@@ -205,6 +205,11 @@ const usage = `usage:
       and records too, where they are named.
       -clean, on a way through a CDN (cdn, or xhttp with -host): addresses
       of the CDN that clients try before its name.
+      -block-after and -block-for on an ssh way: after how many wrong
+      passwords within an hour new connections from an address are closed as
+      they come, and for how many seconds; 3 and 3600 if not given (0), and
+      -block-after -1 for never. An address a user was connected from in
+      the last day, by any way, is never closed out.
       address: where clients reach this machine (a name, which may point
       to IPv4 and IPv6 both, or an address), for the ways added later, and
       with -ways for every way there is.

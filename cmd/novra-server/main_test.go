@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/iprodev/novracore/server"
+	"github.com/iprodev/novracore/sharelink"
 )
 
 func execute(args ...string) (int, string, string) {
@@ -198,6 +199,45 @@ func TestInitAndUsersInTheFile(t *testing.T) {
 	}
 	if status, _, stderr := execute("user", "show", "ali", "-config", config); status != 1 || !strings.Contains(stderr, "no user") {
 		t.Errorf("show a removed user: %d %s", status, stderr)
+	}
+}
+
+// What is printed for a person to copy or scan is the short link: the same profile, half as
+// long. The management API goes on giving the link that every app reads.
+func TestTheLinkPrintedIsShort(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	status, out, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-user", "hemn", "-api", "off",
+		"-reality-target", "www.example.org", "-cdn-host", "cdn.example.com", "-quic", "-quic-ports", "20000-20010", "-quic-obfs", "-qr")
+	if status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	s, err := server.Open(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	given, err := s.UserLink("hemn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, err := sharelink.Short(given)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(short) > len(given)*2/3 {
+		t.Errorf("%d characters, short %d", len(given), len(short))
+	}
+	var code strings.Builder
+	if err := printQR(&code, short); err != nil {
+		t.Fatal(err)
+	}
+	_, shown, _ := execute("user", "show", "hemn", "-qr", "-config", config)
+	for name, out := range map[string]string{"init": out, "user show": shown} {
+		if linkIn(t, out) != short {
+			t.Errorf("%s printed another link", name)
+		}
+		if !strings.Contains(out, code.String()) {
+			t.Errorf("%s printed another QR code", name)
+		}
 	}
 }
 
