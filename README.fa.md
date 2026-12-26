@@ -320,6 +320,10 @@ novra-server user del ali
 
 <div dir="rtl">
 
+لینکی که چاپ می‌شود کوتاه است: همان راه‌ها با حدود نصف نویسه‌ها، برای کپی کردن و برای
+خواندن کد QR آسان‌تر. اپ‌های پیش از v0.79.0 آن را نمی‌خوانند؛ رابط مدیریت لینک بلندتر را
+می‌دهد که همه‌ی اپ‌ها می‌خوانند (`GET /api/users/NAME/link`، پایین‌تر).
+
 روی سروری که نصاب راه انداخته، این دستورها از راه رابط مدیریت از خود سرورِ در حال
 اجرا می‌خواهند، پس تغییر همان لحظه اثر می‌کند؛ اگر سرور اجرا نشود، فایل را عوض
 می‌کنند. `-config FILE` فایل دیگری را نام می‌برد. حجم‌ها بر پایه‌ی ۱۰۰۰ هستند (`50GB`
@@ -604,7 +608,7 @@ JSON روی HTTP، روی آدرسی که در `api` است (loopback ماشین
 | `GET /api/users/NAME` | یک مشتری، با لینکش |
 | `PATCH /api/users/NAME` | تغییر مشتری: `quota`، `expires`، `add_days`، `disabled`، `devices`، `note`، `reset`، `new_key`، `key` |
 | `DELETE /api/users/NAME` | پاک کردن مشتری |
-| `GET /api/users/NAME/link` | لینک (تا سرور راه ورودی ندارد، 409) |
+| `GET /api/users/NAME/link` | لینک، همان‌طور که همه‌ی اپ‌ها می‌خوانند (تا سرور راه ورودی ندارد، 409) |
 | `GET /api/inbounds` | راه‌های ورود، شماره‌دار از ۱، با حال هر کدام: `state` یکی از `serving`، `failed` (با `error`) یا `off`؛ برای راهی که از CDN می‌گذرد، `ech`: برای هر نامش این که CDN آن را رمزشده می‌پذیرد یا نه (`on`، `off` یا `lookup_failed`) |
 | `POST /api/inbounds` | افزودن راه: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: آی‌پی‌های تمیز CDN برای راهی که از CDN می‌گذرد؛ لینک‌ها اپ را وامی‌دارند پیش از نام CDN امتحانشان کند؛ `settings`: همان‌هایی که `PATCH` می‌گیرد، یک‌جا)؛ اگر `port` نباشد روی پورت آزادی از پورت‌های معمول آن نوع؛ همان لحظه کار می‌کند |
 | `PATCH /api/inbounds/N` | تغییر راه N: `port`، `disabled` و تنظیماتش (`address`، `name`، `host`، `clean`، `path`، `mode`، `target`، `server_names`، `decoy`، `fingerprint`، `forms`، `zone`، `resolvers`، `record`، `stealth`، `direct`، `ports`، `obfs`، `ssh_user`، `banner`، `new_secret`، `http3`، `http3_first`، `peers`، `relays`) |

@@ -201,6 +201,45 @@ func TestInitAndUsersInTheFile(t *testing.T) {
 	}
 }
 
+// What is printed for a person to copy or scan is the short link: the same profile, half as
+// long. The management API goes on giving the link that every app reads.
+func TestTheLinkPrintedIsShort(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	status, out, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-user", "hemn", "-api", "off",
+		"-reality-target", "www.example.org", "-cdn-host", "cdn.example.com", "-quic", "-quic-ports", "20000-20010", "-quic-obfs", "-qr")
+	if status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	s, err := server.Open(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	given, err := s.UserLink("hemn")
+	if err != nil {
+		t.Fatal(err)
+	}
+	short, err := server.ShortLink(given)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(short) > len(given)*2/3 {
+		t.Errorf("%d characters, short %d", len(given), len(short))
+	}
+	var code strings.Builder
+	if err := printQR(&code, short); err != nil {
+		t.Fatal(err)
+	}
+	_, shown, _ := execute("user", "show", "hemn", "-qr", "-config", config)
+	for name, out := range map[string]string{"init": out, "user show": shown} {
+		if linkIn(t, out) != short {
+			t.Errorf("%s printed another link", name)
+		}
+		if !strings.Contains(out, code.String()) {
+			t.Errorf("%s printed another QR code", name)
+		}
+	}
+}
+
 // init makes the ways of phase 2 too: reality beside TLS on another port,
 // a CDN's way with a path of its own, QUIC with ports and a password.
 func TestInitEveryWay(t *testing.T) {

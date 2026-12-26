@@ -3,7 +3,7 @@ module github.com/iprodev/novraserver
 go 1.26.2
 
 require (
-	github.com/iprodev/novracore v0.88.0
+	github.com/iprodev/novracore v0.88.1-0.20261226011757-0d13f77e2bac
 	rsc.io/qr v0.2.0
 )
 

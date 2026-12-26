@@ -320,6 +320,11 @@ novra-server user set ali -devices 2             # two devices at once at most
 novra-server user del ali
 ```
 
+The link they print is a short one: the same ways in about half the
+characters, easier to copy, and to scan as a QR code. Apps before v0.79.0
+cannot read it; the management API gives the longer one, which every app
+reads (`GET /api/users/NAME/link`, below).
+
 On the server the installer set up, these ask the running server through its
 management API, so a change takes effect at once; where the server is not
 running they change the file. `-config FILE` names another file. Quotas are
@@ -632,7 +637,7 @@ what a panel can be built on.
 | `PATCH /api/users/NAME` | change a user: `quota`, `expires`, `add_days`, `disabled`, `devices`, `note`, `reset`, `new_key`, `key` |
 | `DELETE /api/users/NAME` | remove a user |
 | `POST /api/users/batch` | many changes at once, the file written once: `{"add": [users as POST takes them], "change": [{"name", …as PATCH takes it}], "delete": ["NAME", …]}`, at most 20,000; each is made or turned down on its own, and said: `{"results": [{"op", "name", "ok", "error", "user"}]}`. NovraPanel sends its changes this way |
-| `GET /api/users/NAME/link` | the link (409 while the server has no way in) |
+| `GET /api/users/NAME/link` | the link, as every app reads it (409 while the server has no way in) |
 | `GET /api/inbounds` | the ways in, numbered from 1, with how each fares: `state` is `serving`, `failed` (with `error`) or `off`; for a way through a CDN, `ech`: for each of its names, whether the CDN takes it encrypted (`on`, `off` or `lookup_failed`); for a DNS way, `direct`: whether links have the apps ask the server itself (`on`), and at which `address` |
 | `POST /api/inbounds` | add a way: `{"type", "port", "target", "ssh_user", "host", "clean", "zone", "resolvers", "record", "ports", "obfs", "plain", "http3", "peers", "relays", "settings"}` (`clean`: clean IPs of the CDN of a way through one, which links have apps try before the CDN's name; `settings`: what `PATCH` takes, given at once); on a free port of those usual for its type if no `port`; it serves at once |
 | `PATCH /api/inbounds/N` | change way N: `port`, `disabled`, and its settings (`address`, `name`, `host`, `clean`, `path`, `mode`, `target`, `server_names`, `decoy`, `fingerprint`, `forms`, `zone`, `resolvers`, `record`, `stealth`, `direct`, `ports`, `obfs`, `ssh_user`, `banner`, `new_secret`, `http3`, `http3_first`, `peers`, `relays`) |
