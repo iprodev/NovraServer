@@ -21,6 +21,7 @@ import (
 
 	"github.com/iprodev/novracore/cli"
 	"github.com/iprodev/novracore/server"
+	"github.com/iprodev/novracore/sharelink"
 )
 
 // users is what the user commands do, through a running server's API or
@@ -440,7 +441,7 @@ func printUser(w io.Writer, v server.UserView, qr bool) error {
 	}
 	if v.Link != "" {
 		// Here it is for a person to copy or scan: the short one, half as long.
-		link, err := server.ShortLink(v.Link)
+		link, err := sharelink.Short(v.Link)
 		if err != nil {
 			link = v.Link
 		}

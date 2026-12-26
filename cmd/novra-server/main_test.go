@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/iprodev/novracore/server"
+	"github.com/iprodev/novracore/sharelink"
 )
 
 func execute(args ...string) (int, string, string) {
@@ -218,7 +219,7 @@ func TestTheLinkPrintedIsShort(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	short, err := server.ShortLink(given)
+	short, err := sharelink.Short(given)
 	if err != nil {
 		t.Fatal(err)
 	}

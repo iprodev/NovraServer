@@ -29,7 +29,7 @@ import (
 	"testing"
 	"time"
 
-	novra "github.com/iprodev/novracore/server"
+	"github.com/iprodev/novracore/sharelink"
 )
 
 // What the installer makes, and where.
@@ -1234,7 +1234,7 @@ func TestInstaller(t *testing.T) {
 // wants to see these work.
 func onlyWay(t *testing.T, link string, ways ...string) string {
 	t.Helper()
-	raw, err := novra.LinkProfile(link)
+	raw, err := sharelink.Profile(link)
 	if err != nil {
 		t.Fatalf("the link: %v", err)
 	}
