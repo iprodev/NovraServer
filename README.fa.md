@@ -437,7 +437,7 @@ novra-server routing rule add lightwarp -domain-suffix openai.com,chatgpt.com,ge
 novra-server routing rule add block -domain-suffix geosite:category-ads-all
 novra-server routing rule add lightwarp -ip 1.2.3.0/24 -network udp
 novra-server routing show
-novra-server routing rule del 2
+novra-server routing rule del 3
 novra-server routing default direct    # آنچه هیچ قاعده‌ای نمی‌گیرد: direct، block یا یک پراکسی
 ```
 
@@ -468,13 +468,27 @@ novra-server routing default direct    # آنچه هیچ قاعده‌ای نم�
 
 ### تورنت
 
-تورنت روی همه‌ی سرورها بسته است، هم روی TCP و هم روی UDP، با قاعده یا بی قاعده: اگر به
-شرکت سرور خبر بدهند که یک مشتری چه چیزی پخش کرده، سرور را خاموش می‌کند.
-`novra-server routing torrents allow` آن را باز می‌کند تا مثل بقیه به جایی برود که
-قاعده‌ها می‌گویند، و `routing torrents block` دوباره می‌بندد؛ در فایل، `"torrents": "allow"`
-زیر `"routing"`. قاعده‌ای برای `-protocol bittorrent` که آن را جایی می‌فرستد، مثلاً از یک
-پراکسی، بر این مقدم است. آنچه رد می‌شود در لاگ نوشته می‌شود، برای هر مشتری هر ده دقیقه یک
-خط و بی آدرس.
+اگر به شرکت سرور خبر بدهند که یک مشتری چه چیزی پخش کرده، سرور را خاموش می‌کند. برای همین
+مسیریابی هر سرور با یک قاعده شروع می‌شود که تورنت را می‌بندد، هم روی TCP و هم روی UDP:
+
+```
+Rules, the first that fits decides:
+  1. protocol bittorrent -> block
+```
+
+این هم قاعده‌ای است مثل بقیه:
+
+```sh
+novra-server routing rule del 1                               # تورنت به جایی می‌رود که قاعده‌های دیگر می‌گویند
+novra-server routing rule add block -protocol bittorrent -at 1    # دوباره بسته
+novra-server routing rule add lightwarp -protocol bittorrent -at 1    # از یک پراکسی
+```
+
+با `-ip`، `-domain-suffix`، `-port` یا `-network` فقط برای بخشی از آن‌هاست. قاعده‌ای که پیش از
+آن باشد بر آن مقدم است: اگر یکی بعضی آدرس‌ها را مستقیم می‌فرستد، تورنت به آن‌ها هم می‌رود.
+سروری که از نسخه‌ی پیش از 0.70 به‌روز می‌شود این قاعده را یک بار می‌گیرد، اول از همه؛ مگر
+خودش قاعده‌ای درباره‌ی تورنت داشته باشد. آنچه رد می‌شود در لاگ نوشته می‌شود، برای هر مشتری
+هر ده دقیقه یک خط و بی آدرس.
 
 یک حالت رد می‌شود: برنامه‌ای که همه‌ی اتصال‌هایش را رمز می‌کند و هم‌تایانش را از ترکری
 می‌گیرد که در هیچ فهرستی نیست، یا دستی. هیچ چیزی در آنچه می‌فرستد نمی‌گوید که تورنت است.
@@ -683,8 +697,8 @@ JSON روی HTTP، روی آدرسی که در `api` است (loopback ماشین
 | `POST /api/restart` | سرور می‌ایستد و systemd دوباره راهش می‌اندازد (409 جایی که systemd آن را اجرا نمی‌کند) |
 | `GET` و `PUT /api/cdn` | شروع راه‌های CDN، همان `"cdn"` در فایل: `{"names", "clean", "ttl", "forms", "by": {"432-11": {…}}}`. لینک‌ها همان لحظه دارند، و اپ‌های وصل هم، همراه با راه‌های سرور |
 | `GET` و `PUT /api/learn` | اپ‌ها یاد بگیرند هر شبکه از یک اتصال چقدر رد می‌کند یا نه: `{"learn": "auto"}` یا `"off"`، همان لحظه و در فایل؛ اپ‌ها با اتصال بعدی می‌فهمند |
-| `GET` و `PUT /api/routing` | مسیریابی، همان `"routing"` در فایل: `{"rules", "default", "domain_strategy", "lists", "outbounds", "torrents"}`؛ `torrents` یا `block` است (اگر نوشته نشود هم همین) یا `allow` |
-| `POST /api/routing/test` | یک مقصد کجا می‌رود: `{"destination", "network", "routing"}` (`routing`: مسیریابی‌ای که هنوز ذخیره نشده) می‌دهد `{"outbound", "why", "rule", "addresses"}`؛ `why` یکی از `rule N`، `default` یا `torrents` است، این آخری برای نام یک ترکر عمومی وقتی تورنت بسته است |
+| `GET` و `PUT /api/routing` | مسیریابی، همان `"routing"` در فایل: `{"rules", "default", "domain_strategy", "lists", "outbounds"}` |
+| `POST /api/routing/test` | یک مقصد کجا می‌رود: `{"destination", "network", "routing"}` (`routing`: مسیریابی‌ای که هنوز ذخیره نشده) می‌دهد `{"outbound", "why", "rule", "addresses"}`؛ `why` یا `rule N` است یا `default` |
 | `GET` و `PUT /api/udp-fragmentation` | بسته‌های UDP بزرگ‌تر از ظرفیت خط تکه‌تکه از سرور بیرون بروند یا نه: `{"udp_fragmentation": "allow"}` یا `"never"`: چنان بسته‌ای فرستاده نمی‌شود؛ همان لحظه، برای اتصال‌های باز هم، و در فایل |
 | `POST /api/reload` | خواندن دوباره‌ی فایل |
 

@@ -229,7 +229,6 @@ const usage = `usage:
                                          [-list L] [-port P] [-network tcp|udp]
                                          [-protocol tls|http|quic|bittorrent] [-at N]
   novra-server routing rule del N
-  novra-server routing torrents [block|allow]
   novra-server routing default OUTBOUND
   novra-server routing set FILE|-
   novra-server routing clear
@@ -241,10 +240,10 @@ const usage = `usage:
       domain:NAME (it and those under it), keyword:TEXT, regexp:EXPRESSION
       (one alone, or the last of several), geosite:TAG, ext:FILE:TAG; -ip
       takes geoip:CC, geoip:!CC and ext:FILE:TAG.
-      torrents: BitTorrent is blocked on every server, over TCP and UDP,
-      with rules or without; allow has it go where the rules say, as all
-      else does. A rule for -protocol bittorrent that sends it somewhere
-      comes before this
+      Every server begins with a rule that blocks -protocol bittorrent, as
+      its first. It is a rule as any other: rule del takes it away, and
+      rule add block -protocol bittorrent -at 1 puts it back.
+      clear: as on a new server, with that rule alone
   novra-server udp-fragmentation [allow|never]
       whether a UDP datagram that is larger than the line takes may leave
       the server in fragments (allow, if not given). With never, no fragment

@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"reflect"
 	"slices"
 	"strings"
 	"testing"
@@ -277,7 +278,7 @@ func TestRoutingCommands(t *testing.T) {
 		}
 	}
 	status, out, _ := execute("routing", "show", "-config", config)
-	for _, want := range []string{"lightwarp: socks5 127.0.0.1:1080, 127.0.0.1:1081 (as hemn)", "1. domain geosite:category-ads-all -> block", "2. domain-suffix openai.com,chatgpt.com -> lightwarp", "3. ip 10.0.0.0/8 -> office", "Everything else -> direct"} {
+	for _, want := range []string{"lightwarp: socks5 127.0.0.1:1080, 127.0.0.1:1081 (as hemn)", "1. domain geosite:category-ads-all -> block", "2. protocol bittorrent -> block", "3. domain-suffix openai.com,chatgpt.com -> lightwarp", "4. ip 10.0.0.0/8 -> office", "Everything else -> direct"} {
 		if status != 0 || !strings.Contains(out, want) {
 			t.Errorf("routing show does not say %q:\n%s", want, out)
 		}
@@ -288,28 +289,26 @@ func TestRoutingCommands(t *testing.T) {
 	execute("routing", "outbound", "del", "office", "-config", config)
 	execute("routing", "rule", "del", "1", "-config", config)
 	f, _ := server.ReadFile(config)
-	if f.Routing == nil || len(f.Routing.Rules) != 1 || len(f.Routing.Outbounds) != 1 || f.Routing.Rules[0].Outbound != "lightwarp" {
+	if f.Routing == nil || len(f.Routing.Rules) != 2 || len(f.Routing.Outbounds) != 1 || f.Routing.Rules[1].Outbound != "lightwarp" {
 		t.Errorf("after the removals: %+v", f.Routing)
 	}
 	execute("routing", "clear", "-config", config)
-	if f, _ := server.ReadFile(config); f.Routing != nil {
+	if f, _ := server.ReadFile(config); !reflect.DeepEqual(f.Routing, server.NewRouting()) {
 		t.Errorf("cleared: %+v", f.Routing)
 	}
 }
 
-// Torrents are blocked with nothing in the file, allowed and blocked again by a word,
-// and what rules say of them is said.
-func TestTorrentsCommand(t *testing.T) {
+// BitTorrent is blocked by a rule that a new server begins with: it is shown, taken away
+// and put back as any other. A server that passes all on to another has none.
+func TestTheRuleThatBlocksTorrents(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "config.json")
 	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-api", "off"); status != 0 {
 		t.Fatalf("init: %d %s", status, stderr)
 	}
-	says := func(want string) {
+	shows := func(want string) {
 		t.Helper()
-		for _, args := range [][]string{{"routing", "torrents"}, {"routing", "show"}} {
-			if status, out, stderr := execute(append(args, "-config", config)...); status != 0 || !strings.Contains(out, want+"\n") {
-				t.Errorf("%v: %d %s; want %q in\n%s", args, status, stderr, want, out)
-			}
+		if status, out, stderr := execute("routing", "show", "-config", config); status != 0 || out != want {
+			t.Errorf("routing show: %d %s\n%s; want\n%s", status, stderr, out, want)
 		}
 	}
 	do := func(args ...string) {
@@ -318,21 +317,20 @@ func TestTorrentsCommand(t *testing.T) {
 			t.Fatalf("%v: %d %s", args, status, stderr)
 		}
 	}
-	says("Torrents: blocked")
-	do("routing", "torrents", "allow")
-	says("Torrents: allowed")
-	if f, _ := server.ReadFile(config); f.Routing == nil || f.Routing.Torrents != server.TorrentsAllow {
-		t.Errorf("allowed, the file: %+v", f.Routing)
+	const rules, others = "Rules, the first that fits decides:\n", "Everything else -> direct\n"
+	shows(rules + "  1. protocol bittorrent -> block\n" + others)
+	do("routing", "rule", "del", "1")
+	shows("No routing: every destination is reached from this server directly.\n")
+	do("routing", "rule", "add", "block", "-port", "25")
+	do("routing", "rule", "add", "block", "-protocol", "bittorrent", "-at", "1")
+	shows(rules + "  1. protocol bittorrent -> block\n  2. port 25 -> block\n" + others)
+
+	pipe := filepath.Join(t.TempDir(), "config.json")
+	if status, _, stderr := execute("init", "-config", pipe, "-address", "203.0.113.7", "-api", "off", "-mode", server.ModePipe, "-upstream", "203.0.113.8:443"); status != 0 {
+		t.Fatalf("init, a pipe: %d %s", status, stderr)
 	}
-	do("routing", "torrents", "block")
-	says("Torrents: blocked")
-	if f, _ := server.ReadFile(config); f.Routing != nil {
-		t.Errorf("what is so by itself is in the file: %+v", f.Routing)
-	}
-	do("routing", "rule", "add", "direct", "-protocol", "bittorrent")
-	says("Torrents: by the rules for the protocol bittorrent")
-	if status, _, _ := execute("routing", "torrents", "sometimes", "-config", config); status != 2 {
-		t.Errorf("a word of no meaning: %d", status)
+	if f, err := server.ReadFile(pipe); err != nil || f.Routing != nil {
+		t.Errorf("a pipe: %+v, %v", f.Routing, err)
 	}
 }
 
@@ -350,7 +348,7 @@ func TestFormsOfNames(t *testing.T) {
 	}
 	f, _ := server.ReadFile(config)
 	want := []string{"full:a.example.com", "keyword:ads", "domain:example.org", "geosite:netflix", `regexp:^cdn[0-9]{1,3}\.example\.net$`, "regexp:^(a|b){2,}$"}
-	if r := f.Routing.Rules[0]; !slices.Equal(r.Domain, want) || !slices.Equal(r.DomainSuffix, []string{"example.com"}) {
+	if r := f.Routing.Rules[1]; !slices.Equal(r.Domain, want) || !slices.Equal(r.DomainSuffix, []string{"example.com"}) {
 		t.Errorf("the rule: %+v", r)
 	}
 	if status, _, stderr := execute("routing", "rule", "add", "block", "-config", config, "-domain", "regexp:("); status == 0 || !strings.Contains(stderr, "regexp:(") {
@@ -486,7 +484,7 @@ func TestMenu(t *testing.T) {
 		"2", "3", "ssh", "", // ways: add ssh on a free port
 		"0",
 		"3", "2", "lightwarp", "socks5", "127.0.0.1:1080", "", // routing: a proxy
-		"3", "lightwarp", "openai.com", "", "", "", "", // a rule
+		"3", "lightwarp", "openai.com", "", "", "", "", "", // a rule
 		"1", "0", // show, back
 		"9", // not on the list
 		"0",
@@ -505,7 +503,7 @@ func TestMenu(t *testing.T) {
 	if len(f.Inbounds) != 2 || f.Inbounds[1].Type != server.InboundSSH {
 		t.Errorf("the ssh way was not added: %+v", f.Inbounds)
 	}
-	if f.Routing == nil || len(f.Routing.Rules) != 1 || f.Routing.Rules[0].DomainSuffix[0] != "openai.com" {
+	if f.Routing == nil || len(f.Routing.Rules) != 2 || f.Routing.Rules[1].DomainSuffix[0] != "openai.com" {
 		t.Errorf("the routing: %+v\n%s", f.Routing, errOut.String())
 	}
 	for _, want := range []string{"Give a number from the list.", "domain-suffix openai.com -> lightwarp", "ali"} {

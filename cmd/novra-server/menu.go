@@ -284,8 +284,7 @@ func (m *menu) routing() {
 			"Remove a rule",
 			"Remove a proxy",
 			"Where everything else goes (direct, block, or a proxy)",
-			"Torrents: blocked, unless they are allowed here",
-			"Remove all routing",
+			"Remove all routing, but for the rule that blocks torrents",
 		}) {
 		case "1":
 			m.do("routing", "show")
@@ -317,6 +316,9 @@ func (m *menu) routing() {
 			if v := m.ask("Network (tcp or udp; none for both)", ""); v != "" {
 				args = append(args, "-network", v)
 			}
+			if v := m.ask("Protocols (tls, http, quic, bittorrent)", ""); v != "" {
+				args = append(args, "-protocol", v)
+			}
 			m.do(args...)
 		case "4":
 			m.do("routing", "show")
@@ -331,12 +333,7 @@ func (m *menu) routing() {
 		case "6":
 			m.do("routing", "default", m.ask("direct, block, or a proxy's name", server.OutboundDirect))
 		case "7":
-			m.do("routing", "torrents")
-			if v := m.ask("block or allow (nothing leaves it as it is)", ""); v != "" {
-				m.do("routing", "torrents", v)
-			}
-		case "8":
-			if m.yes("Remove every rule and proxy?") {
+			if m.yes("Remove every proxy, and every rule but that one?") {
 				m.do("routing", "clear")
 			}
 		case "0", "":
