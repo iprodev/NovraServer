@@ -763,6 +763,20 @@ installer runs) and read by `novra-server run`:
   carry before it stops it without a word, and go on over another before
   that, or over many short ones: `auto` (if not given) or `off`; what a user
   set in their own app goes before it (core v0.91.0).
+- `firsts` is what goes ahead of the ways over UDP, QUIC's and XHTTP over
+  HTTP/3, for a filter that tells a flow by its first packets, where neither
+  a STUN request nor a DNS query gets through: `all`, for every network, and
+  `by`, for one alone, by the same codes as in `cdn`, the nearest first. Each
+  is a list of up to four beginnings, `{"name", "packets"}`, of one to three
+  packets of 1250 bytes at most, written as Xray (noise of type `exp`) and
+  AmneziaWG (`I1` to `I5`) write them: `<b 0d0a>` for bytes, `<r 24>` or
+  `<r 10-20>` for random ones, `<rc 5>` for letters, `<rd 5>` for digits,
+  `<t>` for the time, `<c>` for a counter and `<n>` for 8 random bytes. Every
+  such way is in the links once more for it (`own`), the last but DNS; no
+  text is in a link: apps have it as they connect, try it by themselves, the
+  next beginning after 2 s, and say in their reports by its name whether it
+  was answered. Where nothing is written for a network that way is not tried
+  there. What a user wrote in their own app goes before it (core v0.98.0).
 - `api` is the management API (below); `state` the file where what users
   used is kept (`/var/lib/novra-server/state.json`); `log` is `debug`,
   `info` or `warn`; `key_file` the server's key (`server.key` beside the
@@ -805,6 +819,7 @@ what a panel can be built on.
 | `POST /api/restart` | the server stops and systemd starts it again (409 where it is not run by systemd) |
 | `GET`, `PUT /api/cdn` | how the ways through a CDN and over TLS begin, as `"cdn"` in the file: `{"names", "clean", "ttl", "split", "record", "forms", "by": {"432-11": {…}}}`; and, as `"dns"`, the names the server is asked itself under on its DNS way (up to 8; those that come with Novra if none). The links have it at once, and so have the apps that are connected, with the server's ways |
 | `GET`, `PUT /api/learn` | whether the apps learn how much a network lets a connection carry: `{"learn": "auto"}` or `"off"`, at once and in the file; they are told as they next connect |
+| `GET`, `PUT /api/firsts` | what goes ahead of the ways over UDP, as `"firsts"` in the file: `{"all": [{"name": "as dns", "packets": ["<r 2><b 0x8580…>"]}], "by": {"432-11": […]}}`; at once and in the file, and told to the apps as they next connect. What is wrong with a text, in which beginning and packet and at which character, is in the error |
 | `GET`, `PUT /api/routing` | the routing, as `"routing"` in the file: `{"rules", "default", "domain_strategy", "lists", "outbounds", "balancers", "observatory", "burst_observatory"}`; Xray's form of it is taken too |
 | `POST /api/routing/test` | where a destination goes: `{"destination", "network", "user", "source_ip", "inbound_tag", "protocol", "attrs", "routing"}` (`routing`: one not saved yet) gives `{"outbound", "balancer", "why", "rule", "rule_tag", "addresses"}`; `why` is `rule N` or `default` |
 | `GET /api/routing/observatory` | how the proxies do that an observatory tries, and which ones balancers take now: `{"kind", "outbounds", "balancers"}` |
