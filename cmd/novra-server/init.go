@@ -130,6 +130,7 @@ func initCmd(args []string, stdout io.Writer) error {
 	f := &server.File{
 		Keyless: *keyless,
 		Exit:    server.Exit{Mode: *mode, Upstream: *upstream, AllowPorts: ports, AllowPrivate: *allowPrivate},
+		Routing: routingFor(*mode),
 		Users:   []server.User{},
 		State:   *state,
 	}
@@ -358,6 +359,7 @@ func initBare(config, address, name, api, keyFile, state, mode, upstream, allowP
 	f := &server.File{
 		Address: host,
 		Exit:    server.Exit{Mode: mode, Upstream: upstream, AllowPorts: ports, AllowPrivate: allowPrivate},
+		Routing: routingFor(mode),
 		Users:   []server.User{},
 		API:     &server.API{Listen: api, Token: server.NewToken()},
 		State:   state,
@@ -400,6 +402,15 @@ func initBare(config, address, name, api, keyFile, state, mode, upstream, allowP
 	}
 	_, err = fmt.Fprintf(stdout, "wrote %s: no way in and no user yet; add them in NovraPanel, or with novra-server ways add and user add\n", config)
 	return err
+}
+
+// routingFor is the routing a new server begins with: BitTorrent is blocked by a rule.
+// A server that passes everything on to another reads nothing and has none.
+func routingFor(mode string) *server.Routing {
+	if mode == server.ModePipe {
+		return nil
+	}
+	return server.NewRouting()
 }
 
 // hostOf returns the host of an address that may have a port.
