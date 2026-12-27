@@ -354,8 +354,15 @@ func routingCmd(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		if err := cli.Parse(flags, args, 0, 0, ""); err != nil {
 			return err
 		}
+		f, err := server.ReadFile(*config)
+		if err != nil {
+			return err
+		}
 		return change(func(r *server.Routing) error {
-			*r = *server.NewRouting()
+			*r = server.Routing{}
+			if first := server.NewRouting(f.Exit); first != nil {
+				*r = *first
+			}
 			return nil
 		})
 	}
