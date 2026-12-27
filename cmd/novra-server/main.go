@@ -144,6 +144,7 @@ const usage = `usage:
                     [-ports A-B] [-obfs | -no-obfs] [-ssh-user U] [-banner B]
                     [-new-secret] [-http3 | -no-http3] [-http3-first stun,dns,whole]
                     [-peers A,B] [-clean IP,IP] [-block-after N] [-block-for SECONDS]
+                    [-device-connections N]
   novra-server ways relay N [add own | add -urls U,U (-username U -credential C | -secret S)
                     | add -cloudflare-key K -cloudflare-token T | del I]
   novra-server ways address [HOST [-ways]]
@@ -210,6 +211,12 @@ const usage = `usage:
       they come, and for how many seconds; 3 and 3600 if not given (0), and
       -block-after -1 for never. An address a user was connected from in
       the last day, by any way, is never closed out.
+      -device-connections on any way but turn: how many connections one
+      device may have over it at once, for a network that takes many to one
+      server for a filter-breaker's; 2 at the least, 0 for any number, as it
+      is unless given. Apps are told as they connect and open no more.
+      Fewer than 8 make short connections slow (apps use those where the
+      network stops each after a few packets); 16 or more for such networks.
       address: where clients reach this machine (a name, which may point
       to IPv4 and IPv6 both, or an address), for the ways added later, and
       with -ways for every way there is.
