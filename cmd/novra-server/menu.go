@@ -284,6 +284,9 @@ func (m *menu) routing() {
 			"Remove a rule",
 			"Remove a proxy",
 			"Where everything else goes (direct, block, or a proxy)",
+			"Add a balancer: it chooses among proxies for each connection",
+			"Remove a balancer",
+			"See how the proxies do, and which a balancer takes now",
 			"Remove all routing, but for the rule that blocks torrents",
 		}) {
 		case "1":
@@ -298,7 +301,7 @@ func (m *menu) routing() {
 			}
 			m.do(args...)
 		case "3":
-			out := m.ask("Where they go: a proxy's name, direct or block", "lightwarp")
+			out := m.ask("Where they go: the name of a proxy or a balancer, direct or block", "lightwarp")
 			args := []string{"routing", "rule", "add", out}
 			fmt.Fprintln(m.out, "What it fits; leave out what you do not need. Several with commas.")
 			if v := m.ask("Domains and the names under them (openai.com, geosite:google)", ""); v != "" {
@@ -319,6 +322,9 @@ func (m *menu) routing() {
 			if v := m.ask("Protocols (tls, http, quic, bittorrent)", ""); v != "" {
 				args = append(args, "-protocol", v)
 			}
+			if v := m.ask("Users (their names; none for all)", ""); v != "" {
+				args = append(args, "-user", v)
+			}
 			m.do(args...)
 		case "4":
 			m.do("routing", "show")
@@ -331,8 +337,27 @@ func (m *menu) routing() {
 				m.do("routing", "outbound", "del", tag)
 			}
 		case "6":
-			m.do("routing", "default", m.ask("direct, block, or a proxy's name", server.OutboundDirect))
+			m.do("routing", "default", m.ask("direct, block, or the name of a proxy or a balancer", server.OutboundDirect))
 		case "7":
+			tag := m.ask("Its name (letters, digits, - and _)", "balancer")
+			args := []string{"routing", "balancer", "add", tag, "-selector", m.ask("The proxies it chooses among: their names, or how they begin; several with commas", "")}
+			how := m.ask("How: random, round_robin, least_ping (answers soonest) or least_load (steadiest)", server.StrategyRandom)
+			if v := m.ask("Where a connection goes when none of them answers (a proxy's name, direct or block; none for where everything else goes)", ""); v != "" {
+				args = append(args, "-fallback-tag", v)
+			}
+			if how == server.StrategyLeastPing || how == server.StrategyLeastLoad {
+				fmt.Fprintln(m.out, "The server tries the proxies all the time, to know how they do.")
+				m.do("routing", "observatory", "set", "-subject-selector", args[5])
+			}
+			m.do(append(args, "-strategy", how)...)
+		case "8":
+			m.do("routing", "show")
+			if tag := m.ask("Which balancer (its name); its rules go too", ""); tag != "" {
+				m.do("routing", "balancer", "del", tag)
+			}
+		case "9":
+			m.do("routing", "observatory")
+		case "10":
 			if m.yes("Remove every proxy, and every rule but that one?") {
 				m.do("routing", "clear")
 			}

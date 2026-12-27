@@ -458,13 +458,75 @@ novra-server routing default direct    # آنچه هیچ قاعده‌ای نم�
 | `domain:example.com` | آن نام و هر نامی زیر آن، مثل `-domain-suffix` |
 | `keyword:example` | هر نامی که این متن در آن باشد |
 | `regexp:^cdn[0-9]+\.` | هر نامی که عبارت با آن جور شود؛ تنها، یا آخرِ فهرست |
+| `dotless:nas` | هر نام بی‌نقطه‌ای که این متن در آن باشد |
 | `geosite:netflix` | نام‌های یک فهرست؛ `geosite:google@ads` بخشی از آن |
 | `ext:iran.dat:other` | نام‌های یک فایل فهرست از خودتان |
 
-آدرس‌ها (`-ip`): آدرس و بازه، `geoip:ir`، `geoip:!ir` (هر آدرسی که در آن نیست) و
-`ext:FILE:TAG`؛ `-list` کد یک کشور یا `private`، سایت‌ها و آدرس‌ها با هم؛ `-port` پورت و
-بازه‌ی پورت؛ و `-protocol` آنچه بایت‌های اول می‌گویند: `tls`، `http`، `quic` یا
-`bittorrent`.
+آدرس‌ها (`-ip`): آدرس و بازه، `geoip:ir` و `ext:FILE:TAG`، و هر کدام با `!` پیش از آن
+یعنی هر آدرسی که در آن نیست (`!geoip:ir`)؛ `-list` کد یک کشور یا `private`، سایت‌ها و
+آدرس‌ها با هم؛ `-port` پورت و بازه‌ی پورت؛ و `-protocol` آنچه بایت‌های اول می‌گویند: `tls`،
+`http`، `quic` یا `bittorrent`. قاعده‌ای که هم نام دارد هم آدرس با هر کدام جور می‌شود؛
+`-domain-and-ip` هر دو را با هم می‌خواهد، مثل Xray.
+
+### چه کسی می‌خواهد، و درخواستش چه می‌گوید
+
+| گزینه | قاعده با چه جور می‌شود |
+| --- | --- |
+| `-user ali,regexp:^shop-` | این کاربرها، با نام یا با یک عبارت |
+| `-source-ip 1.2.3.0/24` | دستگاه‌هایی که از آنجا می‌آیند؛ مثل `-ip` نوشته می‌شود |
+| `-inbound-tag ssh` | آنچه از آن راه ورود می‌آید؛ `ssh:22` یعنی همانی که روی آن پورت است |
+| `-attr user-agent=curl` | درخواست‌های HTTP ساده که این متن، یا عبارت، در آن هدرشان باشد؛ `:method` و `:path` از خط اول درخواست‌اند |
+| `-rule-tag "فروشگاه"` | به قاعده نام می‌دهد: لاگ هر ده دقیقه یک بار می‌گوید که جور شده |
+| `-webhook URL` | برای هر اتصالی که قاعده با آن جور شد یک POST با JSON می‌فرستد، با همان کلیدهای webhook در Xray، به یک آدرس یا یک سوکت یونیکس (`/run/x.sock:/path`)؛ `-webhook-deduplication 300` یعنی برای هر کاربر هر پنج دقیقه یک بار، `-webhook-header X-Key=…` یک هدر |
+
+همه‌ی آنچه یک قاعده می‌خواهد باید درست باشد. برای این‌که خبر بگیرید تورنتِ چه کسی بسته شد:
+
+</div>
+
+```sh
+novra-server routing rule del 1
+novra-server routing rule add block -protocol bittorrent -at 1 -webhook https://example.com/hook -webhook-deduplication 600
+```
+
+<div dir="rtl">
+
+### balancer و observatory
+
+balancer برای هر اتصال یک پراکسی انتخاب می‌کند و هر جا که نام یک پراکسی می‌آید می‌تواند بیاید:
+
+</div>
+
+```sh
+novra-server routing outbound add warp-1 -server 127.0.0.1:1081
+novra-server routing outbound add warp-2 -server 127.0.0.1:1082
+novra-server routing observatory set -subject-selector warp-
+novra-server routing balancer add warp -selector warp- -strategy least_ping -fallback-tag direct
+novra-server routing rule add warp -domain geosite:netflix
+novra-server routing observatory        # حال پراکسی‌ها، و این‌که هر balancer الان کدام را برمی‌دارد
+```
+
+<div dir="rtl">
+
+`-selector` نام پراکسی‌ها یا شروع نامشان است؛ `direct` هم می‌تواند یکی از آن‌ها باشد.
+`-strategy` یکی از این‌هاست: `random` (اگر چیزی ندهید)، `round_robin` (به نوبت)،
+`least_ping` (آن که زودتر جواب داد) یا `least_load` (یکنواخت‌ترین؛ `-expected`، `-max-rtt`،
+`-tolerance` و `-baseline` مثل Xray). دو تای آخر با چیزی کار می‌کنند که observatory
+می‌بیند: از هر پراکسی، یکی پس از دیگری، یک صفحه می‌خواهد (`-probe-interval`، اگر ندهید
+۱۰ ثانیه؛ `-enable-concurrency` یعنی همه با هم)، یا با `-burst` در زمان‌های تصادفی، و چند
+امتحان آخر را با هم حساب می‌کند (`-interval`، `-sampling`). اگر هیچ‌کدام به کار نیاید،
+اتصال به `-fallback-tag` می‌رود، یا به همان جایی که بقیه‌ی چیزها می‌روند. پراکسی‌ای که در
+دسترس نباشد نیم دقیقه کنار گذاشته می‌شود و همان اتصال، بعد از حداکثر چهار ثانیه، از یکی دیگر
+می‌رود. UDP فقط به پراکسی‌ای می‌رود که آن را می‌برد؛ اگر هیچ‌کدام نبرد رد می‌شود و مرورگر خودش
+با TCP از همان balancer می‌رود.
+
+### آنچه برای Xray دارید
+
+`routing set FILE` مسیریابی یک تنظیمات Xray را همان‌طور که هست می‌خواند، با `balancers` و
+`observatory` یا `burstObservatory` آن: `outboundTag`، `balancerTag`، `sourceIP`،
+`domainStrategy` و بقیه همان معنای آنجا را دارند. پراکسی‌ها به شکل نوورا نوشته می‌شوند
+(`outbounds`: `tag`، `type`، `servers`). چیزی که سرور نوورا نمی‌تواند بفهمد (`process`،
+`sourcePort`، `localIP`، `vlessRoute`، `script`) خطایی می‌دهد که همین را می‌گوید. API و پنل
+هم همین را می‌پذیرند.
 
 ### تورنت
 
@@ -697,8 +759,9 @@ JSON روی HTTP، روی آدرسی که در `api` است (loopback ماشین
 | `POST /api/restart` | سرور می‌ایستد و systemd دوباره راهش می‌اندازد (409 جایی که systemd آن را اجرا نمی‌کند) |
 | `GET` و `PUT /api/cdn` | شروع راه‌های CDN، همان `"cdn"` در فایل: `{"names", "clean", "ttl", "forms", "by": {"432-11": {…}}}`. لینک‌ها همان لحظه دارند، و اپ‌های وصل هم، همراه با راه‌های سرور |
 | `GET` و `PUT /api/learn` | اپ‌ها یاد بگیرند هر شبکه از یک اتصال چقدر رد می‌کند یا نه: `{"learn": "auto"}` یا `"off"`، همان لحظه و در فایل؛ اپ‌ها با اتصال بعدی می‌فهمند |
-| `GET` و `PUT /api/routing` | مسیریابی، همان `"routing"` در فایل: `{"rules", "default", "domain_strategy", "lists", "outbounds"}` |
-| `POST /api/routing/test` | یک مقصد کجا می‌رود: `{"destination", "network", "routing"}` (`routing`: مسیریابی‌ای که هنوز ذخیره نشده) می‌دهد `{"outbound", "why", "rule", "addresses"}`؛ `why` یا `rule N` است یا `default` |
+| `GET` و `PUT /api/routing` | مسیریابی، همان `"routing"` در فایل: `{"rules", "default", "domain_strategy", "lists", "outbounds", "balancers", "observatory", "burst_observatory"}`؛ شکل Xray هم پذیرفته می‌شود |
+| `POST /api/routing/test` | یک مقصد کجا می‌رود: `{"destination", "network", "user", "source_ip", "inbound_tag", "protocol", "attrs", "routing"}` (`routing`: مسیریابی‌ای که هنوز ذخیره نشده) می‌دهد `{"outbound", "balancer", "why", "rule", "rule_tag", "addresses"}`؛ `why` یا `rule N` است یا `default` |
+| `GET /api/routing/observatory` | حال پراکسی‌هایی که observatory امتحان می‌کند، و این‌که هر balancer الان کدام را برمی‌دارد: `{"kind", "outbounds", "balancers"}` |
 | `GET` و `PUT /api/udp-fragmentation` | بسته‌های UDP بزرگ‌تر از ظرفیت خط تکه‌تکه از سرور بیرون بروند یا نه: `{"udp_fragmentation": "allow"}` یا `"never"`: چنان بسته‌ای فرستاده نمی‌شود؛ همان لحظه، برای اتصال‌های باز هم، و در فایل |
 | `POST /api/reload` | خواندن دوباره‌ی فایل |
 

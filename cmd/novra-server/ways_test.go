@@ -9,6 +9,8 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -298,6 +300,74 @@ func TestRoutingCommands(t *testing.T) {
 	}
 }
 
+// Rules that ask who, balancers and an observatory, in the file; what is written is what
+// Xray's form of the same is read as.
+func TestRoutingAsXrays(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-api", "off"); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	do := func(args ...string) string {
+		t.Helper()
+		status, out, stderr := execute(append(args, "-config", config)...)
+		if status != 0 {
+			t.Fatalf("%v: %d %s", args, status, stderr)
+		}
+		return out
+	}
+	refused := func(says string, args ...string) {
+		t.Helper()
+		if status, _, stderr := execute(append(args, "-config", config)...); status == 0 || !strings.Contains(stderr, says) {
+			t.Errorf("%v: %d %s", args, status, stderr)
+		}
+	}
+	do("routing", "rule", "del", "1")
+	do("routing", "outbound", "add", "w1", "-server", "127.0.0.1:1080")
+	do("routing", "outbound", "add", "w2", "-server", "127.0.0.1:1081")
+	refused("an observatory", "routing", "balancer", "add", "w", "-selector", "w", "-strategy", "least_load")
+	refused("-selector", "routing", "balancer", "add", "w")
+	refused("-burst", "routing", "observatory", "set", "-subject-selector", "w", "-sampling", "3")
+	refused("-burst", "routing", "observatory", "set", "-burst", "-subject-selector", "w", "-probe-url", "https://a.example/")
+	do("routing", "observatory", "set", "-subject-selector", "w", "-probe-interval", "30s", "-enable-concurrency")
+	do("routing", "observatory", "set", "-burst", "-subject-selector", "w", "-interval", "20s", "-sampling", "5")
+	do("routing", "balancer", "add", "w", "-selector", "w1,w2", "-strategy", "least_load", "-fallback-tag", "direct", "-expected", "2", "-max-rtt", "1s", "-tolerance", "0.1", "-baseline", "100ms,1s")
+	do("routing", "rule", "add", "w", "-domain", "geosite:netflix", "-ip", "!geoip:ir", "-domain-and-ip", "-user", "ali,regexp:^shop-[0-9]{2,3}$", "-source-ip", "192.0.2.0/24",
+		"-inbound-tag", "ssh:22", "-attr", "user-agent=curl", "-attr", ":path=^/a=b", "-rule-tag", "the first", "-webhook", "https://hook.example/x", "-webhook-deduplication", "60", "-webhook-header", "X-Key=k")
+	refused("-attr NAME=VALUE", "routing", "rule", "add", "w", "-attr", "nothing")
+	refused("-webhook URL", "routing", "rule", "add", "w", "-port", "80", "-webhook-deduplication", "5")
+	out := do("routing", "show")
+	for _, want := range []string{"  w: least_load of w1, w2, or else direct\n", "A burst observatory tries: w\n",
+		`  1. "the first": domain geosite:netflix; ip !geoip:ir; domain and ip both; user ali,regexp:^shop-[0-9]{2,3}$; source-ip 192.0.2.0/24; inbound-tag ssh:22; attr :path=^/a=b; attr user-agent=curl (told to a webhook) -> w` + "\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("routing show does not say %q:\n%s", want, out)
+		}
+	}
+	f, err := server.ReadFile(config)
+	if err != nil {
+		t.Fatal(err)
+	}
+	xray := filepath.Join(t.TempDir(), "xray.json")
+	os.WriteFile(xray, []byte(`{"routing": {"rules": [{"ruleTag": "the first", "domain": ["geosite:netflix"], "ip": ["!geoip:ir"], "user": ["ali", "regexp:^shop-[0-9]{2,3}$"], "sourceIP": ["192.0.2.0/24"],
+		"inboundTag": ["ssh:22"], "attrs": {"user-agent": "curl", ":path": "^/a=b"}, "webhook": {"url": "https://hook.example/x", "deduplication": 60, "headers": {"X-Key": "k"}}, "balancerTag": "w"}],
+		"balancers": [{"tag": "w", "selector": ["w1", "w2"], "fallbackTag": "direct", "strategy": {"type": "leastLoad", "settings": {"expected": 2, "maxRTT": "1s", "tolerance": 0.1, "baselines": ["100ms", "1s"]}}}],
+		"outbounds": [{"tag": "w1", "type": "socks5", "servers": ["127.0.0.1:1080"]}, {"tag": "w2", "type": "socks5", "servers": ["127.0.0.1:1081"]}]},
+		"burstObservatory": {"subjectSelector": ["w"], "pingConfig": {"interval": "20s", "sampling": 5}}}`), 0o600)
+	do("routing", "set", xray)
+	if again, _ := server.ReadFile(config); !reflect.DeepEqual(again.Routing, f.Routing) {
+		t.Errorf("as Xray has it: %+v\nwant %+v", again.Routing, f.Routing)
+	}
+	refused("only a running server", "routing", "observatory")
+
+	// What goes takes with it what sent there.
+	do("routing", "outbound", "del", "w1")
+	refused("no outbound's tag begins with", "routing", "outbound", "del", "w2")
+	do("routing", "balancer", "del", "w")
+	do("routing", "observatory", "off")
+	if f, _ := server.ReadFile(config); f.Routing == nil || len(f.Routing.Rules)+len(f.Routing.Balancers) != 0 || f.Routing.BurstObservatory != nil || len(f.Routing.Outbounds) != 1 {
+		t.Errorf("after the removals: %+v", f.Routing)
+	}
+}
+
 // BitTorrent is blocked by a rule that a new server begins with: it is shown, taken away
 // and put back as any other. A server that passes all on to another has none.
 func TestTheRuleThatBlocksTorrents(t *testing.T) {
@@ -435,6 +505,38 @@ func TestRoutingThroughTheAPI(t *testing.T) {
 	if r := s.Routing(); r.Default != "block" {
 		t.Errorf("the running server's routing: %+v", r)
 	}
+
+	// It tries the proxies it is told to, and says how they do.
+	if _, out, _ := execute("routing", "observatory", "-config", config); !strings.Contains(out, "No observatory") {
+		t.Errorf("with none: %s", out)
+	}
+	page := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusNoContent) }))
+	defer page.Close()
+	for _, step := range [][]string{
+		{"routing", "outbound", "add", "gone", "-server", fmt.Sprintf("127.0.0.1:%d", server.FreePort("tcp", 0))},
+		{"routing", "observatory", "set", "-subject-selector", "gone,direct", "-probe-url", page.URL},
+		{"routing", "balancer", "add", "best", "-selector", "gone,direct", "-strategy", "least_ping"},
+		{"routing", "balancer", "add", "dead", "-selector", "gone", "-fallback-tag", "block"},
+	} {
+		if status, _, stderr := execute(append(step, "-config", config)...); status != 0 {
+			t.Fatalf("%v: %d %s", step, status, stderr)
+		}
+	}
+	var out string
+	for range 100 {
+		if _, out, _ = execute("routing", "observatory", "-config", config); !strings.Contains(out, "not tried yet") {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	for _, want := range []string{"direct: answers in ", "gone: does not answer (", "balancer best: direct\n", "balancer dead: none of its proxies will do; connections go to block\n"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("routing observatory does not say %q:\n%s", want, out)
+		}
+	}
+	if status, out, _ := execute("routing", "observatory", "-json", "-config", config); status != 0 || !strings.Contains(out, `"kind": "observatory"`) {
+		t.Errorf("as JSON: %d %s", status, out)
+	}
 }
 
 // A certificate is put in the configuration for the ways that have one, and
@@ -484,7 +586,9 @@ func TestMenu(t *testing.T) {
 		"2", "3", "ssh", "", // ways: add ssh on a free port
 		"0",
 		"3", "2", "lightwarp", "socks5", "127.0.0.1:1080", "", // routing: a proxy
-		"3", "lightwarp", "openai.com", "", "", "", "", "", // a rule
+		"3", "lightwarp", "openai.com", "", "", "", "", "", "ali", // a rule, for one user
+		"7", "best", "light", "least_ping", "direct", // a balancer, which needs the proxies tried
+		"6", "best",
 		"1", "0", // show, back
 		"9", // not on the list
 		"0",
@@ -506,7 +610,11 @@ func TestMenu(t *testing.T) {
 	if f.Routing == nil || len(f.Routing.Rules) != 2 || f.Routing.Rules[1].DomainSuffix[0] != "openai.com" {
 		t.Errorf("the routing: %+v\n%s", f.Routing, errOut.String())
 	}
-	for _, want := range []string{"Give a number from the list.", "domain-suffix openai.com -> lightwarp", "ali"} {
+	if r := f.Routing; len(r.Balancers) != 1 || r.Balancers[0].Strategy.Type != server.StrategyLeastPing || r.Balancers[0].FallbackTag != "direct" || r.Default != "best" ||
+		r.Observatory == nil || !slices.Equal(r.Observatory.SubjectSelector, []string{"light"}) {
+		t.Errorf("the balancer: %+v\n%s", r, errOut.String())
+	}
+	for _, want := range []string{"Give a number from the list.", "domain-suffix openai.com; user ali -> lightwarp", "best: least_ping of light, or else direct"} {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the menu did not say %q", want)
 		}
