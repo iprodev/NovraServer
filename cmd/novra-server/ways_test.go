@@ -297,6 +297,117 @@ func TestRoutingCommands(t *testing.T) {
 	}
 }
 
+// Torrents are blocked with nothing in the file, allowed and blocked again by a word,
+// and what rules say of them is said.
+func TestTorrentsCommand(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-api", "off"); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	says := func(want string) {
+		t.Helper()
+		for _, args := range [][]string{{"routing", "torrents"}, {"routing", "show"}} {
+			if status, out, stderr := execute(append(args, "-config", config)...); status != 0 || !strings.Contains(out, want+"\n") {
+				t.Errorf("%v: %d %s; want %q in\n%s", args, status, stderr, want, out)
+			}
+		}
+	}
+	do := func(args ...string) {
+		t.Helper()
+		if status, _, stderr := execute(append(args, "-config", config)...); status != 0 {
+			t.Fatalf("%v: %d %s", args, status, stderr)
+		}
+	}
+	says("Torrents: blocked")
+	do("routing", "torrents", "allow")
+	says("Torrents: allowed")
+	if f, _ := server.ReadFile(config); f.Routing == nil || f.Routing.Torrents != server.TorrentsAllow {
+		t.Errorf("allowed, the file: %+v", f.Routing)
+	}
+	do("routing", "torrents", "block")
+	says("Torrents: blocked")
+	if f, _ := server.ReadFile(config); f.Routing != nil {
+		t.Errorf("what is so by itself is in the file: %+v", f.Routing)
+	}
+	do("routing", "rule", "add", "direct", "-protocol", "bittorrent")
+	says("Torrents: by the rules for the protocol bittorrent")
+	if status, _, _ := execute("routing", "torrents", "sometimes", "-config", config); status != 2 {
+		t.Errorf("a word of no meaning: %d", status)
+	}
+}
+
+// Names in each form Xray writes them are taken, and a comma in a regular expression is
+// a part of it.
+func TestFormsOfNames(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-api", "off"); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	if status, _, stderr := execute("routing", "rule", "add", "block", "-config", config,
+		"-domain", `full:a.example.com, keyword:ads,domain:example.org,geosite:netflix,regexp:^cdn[0-9]{1,3}\.example\.net$`,
+		"-domain-suffix", "example.com,regexp:^(a|b){2,}$"); status != 0 {
+		t.Fatalf("%d %s", status, stderr)
+	}
+	f, _ := server.ReadFile(config)
+	want := []string{"full:a.example.com", "keyword:ads", "domain:example.org", "geosite:netflix", `regexp:^cdn[0-9]{1,3}\.example\.net$`, "regexp:^(a|b){2,}$"}
+	if r := f.Routing.Rules[0]; !slices.Equal(r.Domain, want) || !slices.Equal(r.DomainSuffix, []string{"example.com"}) {
+		t.Errorf("the rule: %+v", r)
+	}
+	if status, _, stderr := execute("routing", "rule", "add", "block", "-config", config, "-domain", "regexp:("); status == 0 || !strings.Contains(stderr, "regexp:(") {
+		t.Errorf("an expression that cannot be read: %d %s", status, stderr)
+	}
+}
+
+// Whether UDP datagrams may leave in fragments, in the file of a server that does not run,
+// and through the API of one that does.
+func TestUDPFragmentationCommand(t *testing.T) {
+	config := filepath.Join(t.TempDir(), "config.json")
+	api := fmt.Sprintf("127.0.0.1:%d", server.FreePort("tcp", 0))
+	tlsPort := server.FreePort("tcp", 0)
+	if status, _, stderr := execute("init", "-config", config, "-address", fmt.Sprintf("127.0.0.1:%d", tlsPort), "-tls-listen", fmt.Sprintf("127.0.0.1:%d", tlsPort), "-api", api); status != 0 {
+		t.Fatalf("init: %d %s", status, stderr)
+	}
+	says := func(want, inFile string, args ...string) {
+		t.Helper()
+		status, out, stderr := execute(append([]string{"udp-fragmentation", "-config", config}, args...)...)
+		if status != 0 || !strings.HasPrefix(out, "UDP fragmentation: "+want) {
+			t.Errorf("%v: %d %s\n%s", args, status, stderr, out)
+		}
+		if f, err := server.ReadFile(config); err != nil || f.UDPFragmentation != inFile {
+			t.Errorf("%v: the file: %v, %q", args, err, f.UDPFragmentation)
+		}
+	}
+	says("allowed.", "")
+	says("never.", "never", "never")
+	says("never.", "never")
+	s, err := server.Open(config, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan error, 1)
+	go func() { done <- s.Run(ctx) }()
+	defer func() { cancel(); <-done }()
+	for range 100 {
+		if c, _ := runningAPI(ctx, config, s.File()); c != nil {
+			break
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	says("never.", "never")
+	says("allowed.", "", "allow")
+	if got := s.UDPFragmentation().UDPFragmentation; got != server.UDPFragmentsAllow {
+		t.Errorf("the running server: %q", got)
+	}
+	says("never.", "never", "never")
+	if got := s.UDPFragmentation().UDPFragmentation; got != server.UDPFragmentsNever {
+		t.Errorf("the running server: %q", got)
+	}
+	if status, _, _ := execute("udp-fragmentation", "sometimes", "-config", config); status != 2 {
+		t.Errorf("a word of no meaning: %d", status)
+	}
+}
+
 // The running server's routing changes through its API, and the server
 // takes it at once.
 func TestRoutingThroughTheAPI(t *testing.T) {

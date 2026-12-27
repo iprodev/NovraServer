@@ -284,6 +284,7 @@ func (m *menu) routing() {
 			"Remove a rule",
 			"Remove a proxy",
 			"Where everything else goes (direct, block, or a proxy)",
+			"Torrents: blocked, unless they are allowed here",
 			"Remove all routing",
 		}) {
 		case "1":
@@ -330,6 +331,11 @@ func (m *menu) routing() {
 		case "6":
 			m.do("routing", "default", m.ask("direct, block, or a proxy's name", server.OutboundDirect))
 		case "7":
+			m.do("routing", "torrents")
+			if v := m.ask("block or allow (nothing leaves it as it is)", ""); v != "" {
+				m.do("routing", "torrents", v)
+			}
+		case "8":
 			if m.yes("Remove every rule and proxy?") {
 				m.do("routing", "clear")
 			}
@@ -435,6 +441,7 @@ func (m *menu) service() {
 			"Start it with the machine", "Do not start it with the machine",
 			"Update to the latest release (users and settings stay)",
 			"Uninstall",
+			"UDP datagrams that are too large for the line: sent in fragments, or not at all",
 		}) {
 		case "1":
 			m.svcDo("start")
@@ -477,6 +484,11 @@ func (m *menu) service() {
 					continue
 				}
 				m.done = true
+			}
+		case "10":
+			m.do("udp-fragmentation")
+			if v := m.ask("allow or never (nothing leaves it as it is)", ""); v != "" {
+				m.do("udp-fragmentation", v)
 			}
 		case "0", "":
 			return

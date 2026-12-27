@@ -40,6 +40,9 @@ func routingOf(ctx context.Context, path string, note io.Writer) (server.Routing
 		r = *f.Routing
 	}
 	return r, func(r server.Routing) error {
+		if r.Torrents == server.TorrentsBlock {
+			r.Torrents = "" // so it is by itself
+		}
 		f.Routing = &r
 		if empty(r) {
 			f.Routing = nil
@@ -56,6 +59,11 @@ func routingOf(ctx context.Context, path string, note io.Writer) (server.Routing
 }
 
 func empty(r server.Routing) bool {
+	return plain(r) && r.Torrents != server.TorrentsAllow
+}
+
+// plain reports whether r sends nothing anywhere else than directly.
+func plain(r server.Routing) bool {
 	return len(r.Rules) == 0 && len(r.Outbounds) == 0 && len(r.Lists) == 0 && (r.Default == "" || r.Default == server.OutboundDirect) && r.DomainStrategy == ""
 }
 
@@ -176,11 +184,7 @@ func routingCmd(ctx context.Context, args []string, stdout, stderr io.Writer) er
 		split := func(l stringList) []string {
 			var out []string
 			for _, s := range l {
-				for _, one := range strings.Split(s, ",") {
-					if one = strings.TrimSpace(one); one != "" {
-						out = append(out, one)
-					}
-				}
+				out = append(out, entries(s)...)
 			}
 			return out
 		}
@@ -221,6 +225,25 @@ func routingCmd(ctx context.Context, args []string, stdout, stderr io.Writer) er
 			r.Rules = append(r.Rules[:n-1], r.Rules[n:]...)
 			return nil
 		})
+	case "torrents":
+		if err := cli.Parse(flags, namesFirst(args, 1), 0, 1, "block|allow"); err != nil {
+			return err
+		}
+		switch flags.Arg(0) {
+		case "":
+			r, _, err := routingOf(ctx, *config, stderr)
+			if err != nil {
+				return err
+			}
+			_, err = fmt.Fprintln(stdout, torrents(r))
+			return err
+		case server.TorrentsBlock, server.TorrentsAllow:
+			return change(func(r *server.Routing) error {
+				r.Torrents = flags.Arg(0)
+				return nil
+			})
+		}
+		return fmt.Errorf("%w: block or allow", errUsage)
 	case "default":
 		if err := cli.Parse(flags, namesFirst(args, 1), 1, 1, "OUTBOUND"); err != nil {
 			return err
@@ -262,13 +285,41 @@ func routingCmd(ctx context.Context, args []string, stdout, stderr io.Writer) er
 			return nil
 		})
 	}
-	return cli.Bad("there is no command routing %s (want show, outbound add|del, rule add|del, default, set or clear)", sub)
+	return cli.Bad("there is no command routing %s (want show, outbound add|del, rule add|del, torrents, default, set or clear)", sub)
+}
+
+// entries reads what an option of a rule names, several with commas. A regular
+// expression may hold commas itself: it goes to the end.
+func entries(s string) []string {
+	var out []string
+	for s != "" {
+		one, rest, _ := strings.Cut(s, ",")
+		if t := strings.TrimSpace(s); strings.HasPrefix(t, "regexp:") {
+			one, rest = t, ""
+		}
+		if one = strings.TrimSpace(one); one != "" {
+			out = append(out, one)
+		}
+		s = rest
+	}
+	return out
+}
+
+// torrents says what becomes of BitTorrent.
+func torrents(r server.Routing) string {
+	switch {
+	case r.BlocksTorrents():
+		return "Torrents: blocked"
+	case r.Torrents == server.TorrentsAllow:
+		return "Torrents: allowed"
+	}
+	return "Torrents: by the rules for the protocol bittorrent"
 }
 
 // printRouting shows a routing as people read it.
 func printRouting(w io.Writer, r server.Routing) error {
-	if empty(r) {
-		_, err := fmt.Fprintln(w, "No routing: every destination is reached from this server directly.")
+	if plain(r) {
+		_, err := fmt.Fprintf(w, "No routing: every destination is reached from this server directly.\n%s\n", torrents(r))
 		return err
 	}
 	if len(r.Outbounds) > 0 {
@@ -291,7 +342,7 @@ func printRouting(w io.Writer, r server.Routing) error {
 	if def == "" {
 		def = server.OutboundDirect
 	}
-	_, err := fmt.Fprintf(w, "Everything else -> %s\n", def)
+	_, err := fmt.Fprintf(w, "Everything else -> %s\n%s\n", def, torrents(r))
 	return err
 }
 
