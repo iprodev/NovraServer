@@ -461,6 +461,50 @@ address too: the server reads the name its TLS or HTTP asks for. The running
 server takes a change at once; the routing is in the configuration file
 under `"routing"`, and `routing set FILE` takes a whole one in JSON.
 
+Names (`-domain`) are written as Xray writes them, several with commas:
+
+| Name                     | Fits                                                    |
+| ------------------------ | ------------------------------------------------------- |
+| `full:www.example.com`   | that name alone (a name without a prefix does the same) |
+| `domain:example.com`     | it and every name under it, as `-domain-suffix` does    |
+| `keyword:example`        | every name that holds the text                          |
+| `regexp:^cdn[0-9]+\.`    | every name the expression matches; alone, or the last   |
+| `geosite:netflix`        | the names of a list, `geosite:google@ads` a part of it  |
+| `ext:iran.dat:other`     | the names of a list file of your own                    |
+
+Addresses (`-ip`) are addresses and prefixes, `geoip:ir`, `geoip:!ir` (every
+address that is not in it) and `ext:FILE:TAG`; `-list` a country's code or
+`private`, sites and addresses together; `-port` ports and ranges; and
+`-protocol` what the first bytes say: `tls`, `http`, `quic` or `bittorrent`.
+
+### Torrents
+
+BitTorrent is blocked on every server, over TCP and over UDP, with rules or
+without them: a provider that is told of what a user shared turns the machine
+off. `novra-server routing torrents allow` lets it go where the rules say, as
+all else does, and `routing torrents block` stops it again; in the file it is
+`"torrents": "allow"` under `"routing"`. A rule for `-protocol bittorrent` that
+sends it somewhere, through a proxy say, comes before this. What is refused is
+written in the log, once in ten minutes for each user, without addresses.
+
+One case gets through: a client that is set to encrypt every connection and
+knows its peers from a tracker that is on no list, or by hand. Nothing in what
+it sends says what it is.
+
+## UDP fragmentation
+
+A UDP datagram that is larger than the line takes (over 1,472 bytes on most)
+is sent in fragments. Some providers take fragments of UDP for an attack. With
+
+```sh
+novra-server udp-fragmentation never    # allow: as it is unless said
+```
+
+none leaves the server, of what its users send or of its own ways, and such a
+datagram is not sent at all. It takes hold at once, of open connections too, and
+is `"udp_fragmentation": "never"` in the file. Sites, video, calls and games send
+smaller datagrams, and so do Novra's own ways.
+
 ## Cover sites
 
 Whoever reaches a TLS, CDN or XHTTP way without a user's key (a browser, a
@@ -669,7 +713,9 @@ what a panel can be built on.
 | `POST /api/restart` | the server stops and systemd starts it again (409 where it is not run by systemd) |
 | `GET`, `PUT /api/cdn` | how the ways through a CDN and over TLS begin, as `"cdn"` in the file: `{"names", "clean", "ttl", "split", "record", "forms", "by": {"432-11": {…}}}`; and, as `"dns"`, the names the server is asked itself under on its DNS way (up to 8; those that come with Novra if none). The links have it at once, and so have the apps that are connected, with the server's ways |
 | `GET`, `PUT /api/learn` | whether the apps learn how much a network lets a connection carry: `{"learn": "auto"}` or `"off"`, at once and in the file; they are told as they next connect |
-| `GET`, `PUT /api/routing` | the routing |
+| `GET`, `PUT /api/routing` | the routing, as `"routing"` in the file: `{"rules", "default", "domain_strategy", "lists", "outbounds", "torrents"}`; `torrents` is `block` (so if not given) or `allow` |
+| `POST /api/routing/test` | where a destination goes: `{"destination", "network", "routing"}` (`routing`: one not saved yet) gives `{"outbound", "why", "rule", "addresses"}`; `why` is `rule N`, `default`, or `torrents` for a public tracker's name while torrents are blocked |
+| `GET`, `PUT /api/udp-fragmentation` | whether UDP datagrams larger than the line takes leave the server in fragments: `{"udp_fragmentation": "allow"}`, or `"never"`: such a datagram is not sent; at once, for open connections too, and in the file |
 | `POST /api/reload` | read the file again |
 | `GET /api/reports?after=` | how the ways did for the apps that connected: each report numbered (`seq`), with its time, user, country, the app's mobile network, the provider of its network (`asn`, `isp`) and every way it tried: whether it connected, what became of it then (`fate`: `healthy`, `choked` by the network, or not known), how long it lived, and the packets and kilobytes each way, and of a QUIC way how often it went on over another of the server's ports (`moves`), how many of those the network had stopped (`stops`) and after how many packets each (`stops_at`); those after the number `after`, or after the time `since` (RFC 3339); the last 5,000 are kept in `reports.json` beside the state file, never the address they came from |
 | `PUT /api/shared` | for a user on several servers, what they used on the others and the devices they have there: `{"ttl_s", "users": {"NAME": {"used_elsewhere", "quota", "devices_elsewhere"}}}`; held `ttl_s` seconds (180 if not given), then forgotten. NovraPanel sends it, so that a user's quota and devices count on all their servers together |
