@@ -519,9 +519,10 @@ sees, which asks for a page through each proxy, one after another
 (`-probe-interval`, 10 seconds if not given; `-enable-concurrency` for all at
 once), or, with `-burst`, at random times, and goes by the last tries together
 (`-interval`, `-sampling`). Where none will do the connection goes to
-`-fallback-tag`, or where everything else goes. A proxy that does not answer a
-connection is left alone for half a minute, and that connection goes through
-another.
+`-fallback-tag`, or where everything else goes. A proxy that is not reached is
+left alone for half a minute, and the connection that found it so goes through
+another, after four seconds at most. UDP goes only to proxies that carry it; where
+none does it is refused, and a browser goes on over TCP through the same balancer.
 
 ### What you have for Xray
 
