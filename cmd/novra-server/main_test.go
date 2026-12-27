@@ -284,13 +284,14 @@ func TestInitEveryWay(t *testing.T) {
 	// and in tiny pieces over the name; the CDN's also behind another name and
 	// with an urgent byte (core v0.83.0), and in two pieces (core v0.86.0), and so
 	// the TLS way (core v0.87.0), which, known by its address and no name, has none
-	// that is about one.
+	// that is about one. And the QUIC way also in the form that begins with what is
+	// written for a network (core v0.98.0), which the server gives it by itself.
 	var ways []string
 	for _, c := range p.Chains {
 		ways = append(ways, c.Stages())
 	}
 	want := "tls:whole tls:split tls:records tls:pieces reality:whole reality:pieces reality:sni " +
-		"cdn:whole cdn:decoy cdn:oob cdn:split cdn:disorder cdn:records cdn:pieces cdn:sni quic"
+		"cdn:whole cdn:decoy cdn:oob cdn:split cdn:disorder cdn:records cdn:pieces cdn:sni quic quic:own"
 	for i, w := range strings.Fields(want) {
 		if err != nil || len(ways) != len(strings.Fields(want)) || ways[i] != "relay > "+w+" > direct" {
 			t.Fatalf("the link's ways: %q, %v", ways, err)
