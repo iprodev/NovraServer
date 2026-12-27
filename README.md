@@ -469,13 +469,69 @@ Names (`-domain`) are written as Xray writes them, several with commas:
 | `domain:example.com`     | it and every name under it, as `-domain-suffix` does    |
 | `keyword:example`        | every name that holds the text                          |
 | `regexp:^cdn[0-9]+\.`    | every name the expression matches; alone, or the last   |
+| `dotless:nas`            | every name with no dot in it that holds the text        |
 | `geosite:netflix`        | the names of a list, `geosite:google@ads` a part of it  |
 | `ext:iran.dat:other`     | the names of a list file of your own                    |
 
-Addresses (`-ip`) are addresses and prefixes, `geoip:ir`, `geoip:!ir` (every
-address that is not in it) and `ext:FILE:TAG`; `-list` a country's code or
-`private`, sites and addresses together; `-port` ports and ranges; and
-`-protocol` what the first bytes say: `tls`, `http`, `quic` or `bittorrent`.
+Addresses (`-ip`) are addresses and prefixes, `geoip:ir` and `ext:FILE:TAG`, and
+any of them with `!` before it for every address that is not in it (`!geoip:ir`);
+`-list` a country's code or `private`, sites and addresses together; `-port` ports
+and ranges; and `-protocol` what the first bytes say: `tls`, `http`, `quic` or
+`bittorrent`. A rule for names and for addresses fits either;
+`-domain-and-ip` asks for both, as Xray does.
+
+### Who asks, and what a request says
+
+| Option | A rule fits |
+| --- | --- |
+| `-user ali,regexp:^shop-` | these users, by name or by an expression |
+| `-source-ip 1.2.3.0/24` | devices that come from there; written as `-ip` is |
+| `-inbound-tag ssh` | what comes by that way in; `ssh:22` for the one on that port |
+| `-attr user-agent=curl` | plain HTTP requests with that text, or an expression, in that header; `:method` and `:path` are those of the request |
+| `-rule-tag "the shop"` | gives the rule a name: the log says when it fits, once in ten minutes |
+| `-webhook URL` | has a POST of JSON sent for each connection it fits, with the keys of Xray's webhook, to an address or a Unix socket (`/run/x.sock:/path`); `-webhook-deduplication 300` once in five minutes for a user, `-webhook-header X-Key=…` with a header |
+
+All a rule asks has to be so. To be told whose torrents were blocked:
+
+```sh
+novra-server routing rule del 1
+novra-server routing rule add block -protocol bittorrent -at 1 -webhook https://example.com/hook -webhook-deduplication 600
+```
+
+### Balancers, and an observatory
+
+A balancer chooses a proxy for each connection, and stands where a proxy does:
+
+```sh
+novra-server routing outbound add warp-1 -server 127.0.0.1:1081
+novra-server routing outbound add warp-2 -server 127.0.0.1:1082
+novra-server routing observatory set -subject-selector warp-
+novra-server routing balancer add warp -selector warp- -strategy least_ping -fallback-tag direct
+novra-server routing rule add warp -domain geosite:netflix
+novra-server routing observatory        # how the proxies do, and which one a balancer takes now
+```
+
+`-selector` are proxies, or how their names begin; `direct` may be one.
+`-strategy` is `random` (if none is given), `round_robin`, `least_ping` (the one
+that answered soonest) or `least_load` (the steadiest; `-expected`, `-max-rtt`,
+`-tolerance` and `-baseline` as in Xray). The last two go by what an observatory
+sees, which asks for a page through each proxy, one after another
+(`-probe-interval`, 10 seconds if not given; `-enable-concurrency` for all at
+once), or, with `-burst`, at random times, and goes by the last tries together
+(`-interval`, `-sampling`). Where none will do the connection goes to
+`-fallback-tag`, or where everything else goes. A proxy that does not answer a
+connection is left alone for half a minute, and that connection goes through
+another.
+
+### What you have for Xray
+
+`routing set FILE` reads the routing of an Xray configuration as it is, with its
+`balancers` and its `observatory` or `burstObservatory`: `outboundTag`,
+`balancerTag`, `sourceIP`, `domainStrategy` and the rest mean what they do there.
+Proxies are written as Novra has them (`outbounds`: `tag`, `type`, `servers`).
+What Novra's server cannot tell (`process`, `sourcePort`, `localIP`,
+`vlessRoute`, `script`) is an error that says so. The API and the panel take the
+same.
 
 ### Torrents
 
@@ -729,8 +785,9 @@ what a panel can be built on.
 | `POST /api/restart` | the server stops and systemd starts it again (409 where it is not run by systemd) |
 | `GET`, `PUT /api/cdn` | how the ways through a CDN and over TLS begin, as `"cdn"` in the file: `{"names", "clean", "ttl", "split", "record", "forms", "by": {"432-11": {…}}}`; and, as `"dns"`, the names the server is asked itself under on its DNS way (up to 8; those that come with Novra if none). The links have it at once, and so have the apps that are connected, with the server's ways |
 | `GET`, `PUT /api/learn` | whether the apps learn how much a network lets a connection carry: `{"learn": "auto"}` or `"off"`, at once and in the file; they are told as they next connect |
-| `GET`, `PUT /api/routing` | the routing, as `"routing"` in the file: `{"rules", "default", "domain_strategy", "lists", "outbounds"}` |
-| `POST /api/routing/test` | where a destination goes: `{"destination", "network", "routing"}` (`routing`: one not saved yet) gives `{"outbound", "why", "rule", "addresses"}`; `why` is `rule N` or `default` |
+| `GET`, `PUT /api/routing` | the routing, as `"routing"` in the file: `{"rules", "default", "domain_strategy", "lists", "outbounds", "balancers", "observatory", "burst_observatory"}`; Xray's form of it is taken too |
+| `POST /api/routing/test` | where a destination goes: `{"destination", "network", "user", "source_ip", "inbound_tag", "protocol", "attrs", "routing"}` (`routing`: one not saved yet) gives `{"outbound", "balancer", "why", "rule", "rule_tag", "addresses"}`; `why` is `rule N` or `default` |
+| `GET /api/routing/observatory` | how the proxies do that an observatory tries, and which ones balancers take now: `{"kind", "outbounds", "balancers"}` |
 | `GET`, `PUT /api/udp-fragmentation` | whether UDP datagrams larger than the line takes leave the server in fragments: `{"udp_fragmentation": "allow"}`, or `"never"`: such a datagram is not sent; at once, for open connections too, and in the file |
 | `POST /api/reload` | read the file again |
 | `GET /api/reports?after=` | how the ways did for the apps that connected: each report numbered (`seq`), with its time, user, country, the app's mobile network, the provider of its network (`asn`, `isp`) and every way it tried: whether it connected, what became of it then (`fate`: `healthy`, `choked` by the network, or not known), how long it lived, and the packets and kilobytes each way, and of a QUIC way how often it went on over another of the server's ports (`moves`), how many of those the network had stopped (`stops`) and after how many packets each (`stops_at`); those after the number `after`, or after the time `since` (RFC 3339); the last 5,000 are kept in `reports.json` beside the state file, never the address they came from |

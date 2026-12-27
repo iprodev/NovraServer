@@ -227,8 +227,20 @@ const usage = `usage:
   novra-server routing outbound del TAG
   novra-server routing rule add OUTBOUND [-domain D] [-domain-suffix D] [-ip CIDR|geoip:CC]
                                          [-list L] [-port P] [-network tcp|udp]
-                                         [-protocol tls|http|quic|bittorrent] [-at N]
+                                         [-protocol tls|http|quic|bittorrent] [-domain-and-ip]
+                                         [-user NAME] [-source-ip CIDR|geoip:CC] [-inbound-tag WAY[:PORT]]
+                                         [-attr HEADER=TEXT] [-rule-tag TEXT] [-at N]
+                                         [-webhook URL [-webhook-deduplication SECONDS] [-webhook-header NAME=VALUE]]
   novra-server routing rule del N
+  novra-server routing balancer add TAG -selector TAG[,TAG...] [-fallback-tag OUTBOUND]
+                                        [-strategy random|round_robin|least_ping|least_load]
+                                        [-expected N] [-max-rtt 1s] [-tolerance 0.01] [-baseline 100ms]
+  novra-server routing balancer del TAG
+  novra-server routing observatory [show [-json]]
+  novra-server routing observatory set -subject-selector TAG[,TAG...] [-probe-url URL] [-probe-interval 10s] [-enable-concurrency]
+  novra-server routing observatory set -burst -subject-selector TAG[,TAG...] [-destination URL] [-connectivity URL]
+                                        [-interval 1m] [-sampling 10] [-timeout 5s] [-http-method HEAD]
+  novra-server routing observatory off
   novra-server routing default OUTBOUND
   novra-server routing set FILE|-
   novra-server routing clear
@@ -238,8 +250,28 @@ const usage = `usage:
       rule that fits deciding; everything else goes to the default (direct).
       -domain takes names as Xray writes them: full:NAME (that name alone),
       domain:NAME (it and those under it), keyword:TEXT, regexp:EXPRESSION
-      (one alone, or the last of several), geosite:TAG, ext:FILE:TAG; -ip
-      takes geoip:CC, geoip:!CC and ext:FILE:TAG.
+      (one alone, or the last of several), dotless:TEXT, geosite:TAG,
+      ext:FILE:TAG; -ip takes geoip:CC and ext:FILE:TAG, and any of them
+      with ! before it for what is not in it (!geoip:CC). A rule for names
+      and for addresses fits either; -domain-and-ip asks for both.
+      A rule may ask who wants a site: -user, by name or regexp:EXPRESSION;
+      -source-ip, where the device comes from; -inbound-tag, the way it
+      comes by (ssh, or ssh:22); and what a plain HTTP request says: -attr
+      with a header, :method or :path, and text or an expression.
+      -rule-tag names the rule, and the log says when it fits. -webhook has
+      a POST sent for each connection it fits, with the keys of Xray's, to
+      an address or a Unix socket (/run/x.sock:/path), and for one user
+      only once in as many seconds as -webhook-deduplication says.
+      A balancer chooses among the proxies whose tags begin with one of
+      -selector, for each connection, and stands where an outbound does: at
+      random, in turn, the one that answered soonest (least_ping), or the
+      steadiest (least_load). The last two go by an observatory, which
+      tries proxies all the time: one after another, or, with -burst, each
+      at random times, by its last tries together. routing observatory
+      shows how they do. Where no proxy will do, the connection goes to
+      -fallback-tag, or where everything else goes.
+      set: the whole routing as JSON, in Novra's form or in Xray's
+      (its routing section, with an observatory).
       Every server begins with a rule that blocks -protocol bittorrent, as
       its first. It is a rule as any other: rule del takes it away, and
       rule add block -protocol bittorrent -at 1 puts it back.
