@@ -272,10 +272,12 @@ const usage = `usage:
       -fallback-tag, or where everything else goes.
       set: the whole routing as JSON, in Novra's form or in Xray's
       (its routing section, with an observatory).
-      Every server begins with a rule that blocks -protocol bittorrent, as
-      its first. It is a rule as any other: rule del takes it away, and
-      rule add block -protocol bittorrent -at 1 puts it back.
-      clear: as on a new server, with that rule alone
+      Every server begins with two rules: one blocks -protocol bittorrent,
+      and one -list private, what is not on the internet (the machine
+      itself, the networks around it, and names such as localhost). They
+      are rules as any other: rule del takes one away, and rule add block
+      -protocol bittorrent -at 1, or -list private -at 2, puts it back.
+      clear: as on a new server, with those rules alone
   novra-server udp-fragmentation [allow|never]
       whether a UDP datagram that is larger than the line takes may leave
       the server in fragments (allow, if not given). With never, no fragment

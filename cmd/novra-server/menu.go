@@ -287,7 +287,7 @@ func (m *menu) routing() {
 			"Add a balancer: it chooses among proxies for each connection",
 			"Remove a balancer",
 			"See how the proxies do, and which a balancer takes now",
-			"Remove all routing, but for the rule that blocks torrents",
+			"Remove all routing, but for the rules that block torrents and local addresses",
 		}) {
 		case "1":
 			m.do("routing", "show")

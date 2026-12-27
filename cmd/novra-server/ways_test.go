@@ -280,7 +280,7 @@ func TestRoutingCommands(t *testing.T) {
 		}
 	}
 	status, out, _ := execute("routing", "show", "-config", config)
-	for _, want := range []string{"lightwarp: socks5 127.0.0.1:1080, 127.0.0.1:1081 (as hemn)", "1. domain geosite:category-ads-all -> block", "2. protocol bittorrent -> block", "3. domain-suffix openai.com,chatgpt.com -> lightwarp", "4. ip 10.0.0.0/8 -> office", "Everything else -> direct"} {
+	for _, want := range []string{"lightwarp: socks5 127.0.0.1:1080, 127.0.0.1:1081 (as hemn)", "1. domain geosite:category-ads-all -> block", "2. protocol bittorrent -> block", "3. list private -> block", "4. domain-suffix openai.com,chatgpt.com -> lightwarp", "5. ip 10.0.0.0/8 -> office", "Everything else -> direct"} {
 		if status != 0 || !strings.Contains(out, want) {
 			t.Errorf("routing show does not say %q:\n%s", want, out)
 		}
@@ -291,11 +291,11 @@ func TestRoutingCommands(t *testing.T) {
 	execute("routing", "outbound", "del", "office", "-config", config)
 	execute("routing", "rule", "del", "1", "-config", config)
 	f, _ := server.ReadFile(config)
-	if f.Routing == nil || len(f.Routing.Rules) != 2 || len(f.Routing.Outbounds) != 1 || f.Routing.Rules[1].Outbound != "lightwarp" {
+	if f.Routing == nil || len(f.Routing.Rules) != 3 || len(f.Routing.Outbounds) != 1 || f.Routing.Rules[2].Outbound != "lightwarp" {
 		t.Errorf("after the removals: %+v", f.Routing)
 	}
 	execute("routing", "clear", "-config", config)
-	if f, _ := server.ReadFile(config); !reflect.DeepEqual(f.Routing, server.NewRouting()) {
+	if f, _ := server.ReadFile(config); !reflect.DeepEqual(f.Routing, server.NewRouting(f.Exit)) {
 		t.Errorf("cleared: %+v", f.Routing)
 	}
 }
@@ -321,6 +321,7 @@ func TestRoutingAsXrays(t *testing.T) {
 			t.Errorf("%v: %d %s", args, status, stderr)
 		}
 	}
+	do("routing", "rule", "del", "2")
 	do("routing", "rule", "del", "1")
 	do("routing", "outbound", "add", "w1", "-server", "127.0.0.1:1080")
 	do("routing", "outbound", "add", "w2", "-server", "127.0.0.1:1081")
@@ -368,9 +369,10 @@ func TestRoutingAsXrays(t *testing.T) {
 	}
 }
 
-// BitTorrent is blocked by a rule that a new server begins with: it is shown, taken away
-// and put back as any other. A server that passes all on to another has none.
-func TestTheRuleThatBlocksTorrents(t *testing.T) {
+// BitTorrent and what is not on the internet are blocked by rules that a new server begins
+// with: they are shown, taken away and put back as any other. A server that lets into its
+// own networks has the first alone, and one that passes all on to another has none.
+func TestTheRulesAServerBeginsWith(t *testing.T) {
 	config := filepath.Join(t.TempDir(), "config.json")
 	if status, _, stderr := execute("init", "-config", config, "-address", "203.0.113.7", "-api", "off"); status != 0 {
 		t.Fatalf("init: %d %s", status, stderr)
@@ -388,19 +390,35 @@ func TestTheRuleThatBlocksTorrents(t *testing.T) {
 		}
 	}
 	const rules, others = "Rules, the first that fits decides:\n", "Everything else -> direct\n"
+	const first = rules + "  1. protocol bittorrent -> block\n  2. list private -> block\n"
+	shows(first + others)
+	do("routing", "rule", "del", "2")
 	shows(rules + "  1. protocol bittorrent -> block\n" + others)
 	do("routing", "rule", "del", "1")
 	shows("No routing: every destination is reached from this server directly.\n")
 	do("routing", "rule", "add", "block", "-port", "25")
 	do("routing", "rule", "add", "block", "-protocol", "bittorrent", "-at", "1")
-	shows(rules + "  1. protocol bittorrent -> block\n  2. port 25 -> block\n" + others)
+	do("routing", "rule", "add", "block", "-list", "private", "-at", "2")
+	shows(first + "  3. port 25 -> block\n" + others)
+	do("routing", "clear")
+	shows(first + others)
 
-	pipe := filepath.Join(t.TempDir(), "config.json")
-	if status, _, stderr := execute("init", "-config", pipe, "-address", "203.0.113.7", "-api", "off", "-mode", server.ModePipe, "-upstream", "203.0.113.8:443"); status != 0 {
-		t.Fatalf("init, a pipe: %d %s", status, stderr)
-	}
-	if f, err := server.ReadFile(pipe); err != nil || f.Routing != nil {
-		t.Errorf("a pipe: %+v, %v", f.Routing, err)
+	for _, c := range []struct {
+		name  string
+		flags []string
+		want  *server.Routing
+	}{
+		{"let into its networks", []string{"-allow-private"}, &server.Routing{Rules: []server.RoutingRule{{Protocol: []string{"bittorrent"}, Outbound: server.OutboundBlock}}}},
+		{"a pipe", []string{"-mode", server.ModePipe, "-upstream", "203.0.113.8:443"}, nil},
+	} {
+		config = filepath.Join(t.TempDir(), "config.json")
+		do(append([]string{"init", "-address", "203.0.113.7", "-api", "off"}, c.flags...)...)
+		for _, when := range []string{"new", "cleared"} {
+			if f, err := server.ReadFile(config); err != nil || !reflect.DeepEqual(f.Routing, c.want) {
+				t.Errorf("%s, %s: %+v, %v; want %+v", c.name, when, f.Routing, err, c.want)
+			}
+			do("routing", "clear")
+		}
 	}
 }
 
@@ -418,7 +436,7 @@ func TestFormsOfNames(t *testing.T) {
 	}
 	f, _ := server.ReadFile(config)
 	want := []string{"full:a.example.com", "keyword:ads", "domain:example.org", "geosite:netflix", `regexp:^cdn[0-9]{1,3}\.example\.net$`, "regexp:^(a|b){2,}$"}
-	if r := f.Routing.Rules[1]; !slices.Equal(r.Domain, want) || !slices.Equal(r.DomainSuffix, []string{"example.com"}) {
+	if r := f.Routing.Rules[2]; !slices.Equal(r.Domain, want) || !slices.Equal(r.DomainSuffix, []string{"example.com"}) {
 		t.Errorf("the rule: %+v", r)
 	}
 	if status, _, stderr := execute("routing", "rule", "add", "block", "-config", config, "-domain", "regexp:("); status == 0 || !strings.Contains(stderr, "regexp:(") {
@@ -607,7 +625,7 @@ func TestMenu(t *testing.T) {
 	if len(f.Inbounds) != 2 || f.Inbounds[1].Type != server.InboundSSH {
 		t.Errorf("the ssh way was not added: %+v", f.Inbounds)
 	}
-	if f.Routing == nil || len(f.Routing.Rules) != 2 || f.Routing.Rules[1].DomainSuffix[0] != "openai.com" {
+	if f.Routing == nil || len(f.Routing.Rules) != 3 || f.Routing.Rules[2].DomainSuffix[0] != "openai.com" {
 		t.Errorf("the routing: %+v\n%s", f.Routing, errOut.String())
 	}
 	if r := f.Routing; len(r.Balancers) != 1 || r.Balancers[0].Strategy.Type != server.StrategyLeastPing || r.Balancers[0].FallbackTag != "direct" || r.Default != "best" ||

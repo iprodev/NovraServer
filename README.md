@@ -534,18 +534,20 @@ What Novra's server cannot tell (`process`, `sourcePort`, `localIP`,
 `vlessRoute`, `script`) is an error that says so. The API and the panel take the
 same.
 
-### Torrents
-
-A provider that is told of what a user shared turns the machine off. So the
-routing of every server begins with a rule that blocks BitTorrent, over TCP and
-over UDP:
+### The rules every server begins with
 
 ```
 Rules, the first that fits decides:
   1. protocol bittorrent -> block
+  2. list private -> block
 ```
 
-It is a rule as any other:
+They are rules as any other: they are moved, changed and taken away as those are.
+
+#### Torrents
+
+A provider that is told of what a user shared turns the machine off. So the
+first rule blocks BitTorrent, over TCP and over UDP.
 
 ```sh
 novra-server routing rule del 1                               # torrents go where the other rules say
@@ -563,6 +565,23 @@ each user, without addresses.
 One case gets through: a client that is set to encrypt every connection and
 knows its peers from a tracker that is on no list, or by hand. Nothing in what
 it sends says what it is.
+
+#### Local addresses and names
+
+The second rule blocks what is not on the internet, the list `private`: the
+server's own machine (`127.0.0.0/8`, `::1`), the networks around it
+(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `100.64.0.0/10`,
+`169.254.0.0/16`, `fc00::/7`, `fe80::/10`), and the names `localhost`, `*.local`
+and `*.home.arpa`. The server itself connects to none of those addresses anyway;
+with the rule neither a proxy is asked for those names, and what is refused is in the
+list of rules.
+
+A server that is brought up to date from a version before 0.72 is given it once,
+after the rule about torrents, unless it has one about `private` or
+`geoip:private` already. A rule of yours that sends some of it to a proxy, as
+`office.local` to one in the office, stays before it. To let users reach the
+server's own network, set `"allow_private": true` under `"exit"` in the file and
+take the rule out; a server that has that set is not given the rule.
 
 ## UDP fragmentation
 
@@ -866,7 +885,8 @@ Novra servers alone.
 By default (`"mode": "relay"`) it connects wherever the client asks.
 `"allow_ports": [80, 443]` allows only those ports, and addresses on the
 server's own network (loopback, private and the like) are refused unless
-`"allow_private": true`.
+`"allow_private": true` is set and no rule of the routing
+[blocks them](#local-addresses-and-names).
 
 With `"mode": "pipe", "upstream": "HOST:PORT"` every connection goes to one
 place instead, a SOCKS5 proxy for example; the links it gives then use the
