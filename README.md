@@ -763,7 +763,7 @@ installer runs) and read by `novra-server run`:
   it.
 - `learn` is whether the apps learn how much each network lets a connection
   carry before it stops it without a word, and go on over another before
-  that, or over many short ones: `auto` (if not given) or `off`; what a user
+  that, or over many short ones, over SSH never: `auto` (if not given) or `off`; what a user
   set in their own app goes before it (core v0.91.0).
 - `firsts` is what goes ahead of the ways over UDP, QUIC's and XHTTP over
   HTTP/3, for a filter that tells a flow by its first packets, where neither
