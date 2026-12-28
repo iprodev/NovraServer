@@ -719,7 +719,9 @@ installer runs) and read by `novra-server run`:
   go to. Apps are told as they connect (core v0.91.0), and open no more; and
   where there are as many, one that is dead gives its place to the next.
   Wherever it stands in the order, the DNS way is the last resort:
-  the app tries it after every other way, and a session carried by
+  the app tries it once every other way came to nothing, or after ten seconds
+  beside those it is still trying, and while connected makes one ready as soon as
+  the other ways are in trouble (core v0.99.0); a session carried by
   another way as well sends its bytes over DNS only while no other way
   answers, from the server as from the app. The server keeps the answers
   of the queries an app sends twice on a lossy line, for the copy that
