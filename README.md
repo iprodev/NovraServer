@@ -923,6 +923,12 @@ machine's default, and every other program on it, are left as they were.
 The server's log says, for each way, which it uses (`congestion=bbr`).
 `NOVRA_TCP_CONGESTION=system` in its environment keeps the machine's own.
 
+The way over QUIC sends by a BBR of Novra's own, at both ends, whatever the
+system has: there is nothing to turn on (core v0.102.0). The line that says in
+the log, at the level `debug`, how such a way ended has how many packets the
+server sent, how many in a hundred of them the line lost, and how long an answer
+took (`control=bbr "packets sent"=… lost=… "round trip"=…`).
+
 ## Clients
 
 People connect with the command line client from
