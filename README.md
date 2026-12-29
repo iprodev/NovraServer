@@ -909,6 +909,17 @@ With `"mode": "pipe", "upstream": "HOST:PORT"` every connection goes to one
 place instead, a SOCKS5 proxy for example; the links it gives then use the
 `socks5` exit.
 
+A download leaves room for the rest, whatever the line: a way has about as
+much under way as it carries in a second, by what the app says has come, and
+the connections through it write in turn, one that is new or says little
+before those that write on and on. Beside downloads on a line that carries 40
+KB a second, names, messages and the first byte of a new page come within
+seconds; before, they waited behind more than a minute of the download (core
+v0.104.0). There is nothing to turn on. At the level `debug` the log says
+once a minute what each session carried, over which way, how many connections
+are open in it and how much waits (`msg="what the session carried"
+way=scrambled:9443 …`).
+
 ## BBR
 
 The ways over TCP ask for BBR for their connections where the system lets
